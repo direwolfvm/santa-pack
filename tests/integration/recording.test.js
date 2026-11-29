@@ -35,26 +35,40 @@ test('setup: a family, a round, and a gift from Ann to Bob', async () => {
   ).body.id;
 });
 
-test('only site admins can record, and only while guessing', async () => {
-  await h.as(manager).get(`/api/rounds/${roundId}/recording`).expect(403);
+test('only managers and site admins can record, and only while guessing', async () => {
+  await h.as(ann).get(`/api/rounds/${roundId}/recording`).expect(403);
   await h
-    .as(manager)
+    .as(ann)
     .post(`/api/rounds/${roundId}/recording/opened`, { receiverUid: bob.uid, presentId: annToBob })
     .expect(403);
-  await h
-    .as(admin)
-    .post(`/api/rounds/${roundId}/recording/opened`, { receiverUid: bob.uid, presentId: annToBob })
-    .expect(409);
+  await h.as(manager).get(`/api/rounds/${roundId}/recording`).expect(200);
+  for (const recorder of [admin, manager]) {
+    await h
+      .as(recorder)
+      .post(`/api/rounds/${roundId}/recording/opened`, { receiverUid: bob.uid, presentId: annToBob })
+      .expect(409);
+  }
   await h.as(manager).patch(`/api/rounds/${roundId}`, { stage: 'guessing' }).expect(200);
 });
 
 test('the recorder sees gifts to match, but no givers before the reveal', async () => {
-  const { presents, members } = await recording();
+  const { presents, members, me } = await recording();
   assert.equal(members.length, 4); // The recorder (a site admin) needn't be in the family.
+  assert.equal(me.seesNames, true);
   assert.equal(presents.length, 1);
   assert.equal(presents[0].name, 'Kazoo');
   assert.equal(presents[0].giverKnown, true);
   assert.equal('giverUid' in presents[0], false);
+});
+
+test('a manager recording sees only cloaked names until a gift is opened', async () => {
+  const asManager = (await h.as(manager).get(`/api/rounds/${roundId}/recording`).expect(200)).body;
+  assert.equal(asManager.me.seesNames, false);
+  assert.equal('name' in asManager.presents[0], false);
+  assert.ok(asManager.presents[0].cloakedName);
+  // The manager's regular round view still hides nothing new: managers can't peek there.
+  const round = (await h.as(manager).get(`/api/rounds/${roundId}`).expect(200)).body;
+  assert.equal(round.presents.length, 0);
 });
 
 test('recording an opened gift from the app, with a guess', async () => {
@@ -71,6 +85,8 @@ test('recording an opened gift from the app, with a guess', async () => {
     .post(`/api/rounds/${roundId}/recording/opened`, { receiverUid: bob.uid, presentId: annToBob, guessUid: cat.uid })
     .expect(200);
   assert.ok(opened.body.openedAt);
+  const asManager = (await h.as(manager).get(`/api/rounds/${roundId}/recording`).expect(200)).body;
+  assert.equal(asManager.presents[0].name, 'Kazoo');
   assert.equal(opened.body.guessUid, cat.uid);
   assert.equal('giverUid' in opened.body, false);
 });
@@ -129,17 +145,17 @@ test('revealing a gift from the app shows its giver', async () => {
   await h.as(bob).put(`/api/presents/${annToBob}/guess`, { guessUid: cat.uid }).expect(403);
 });
 
-test('revealing a recorded gift fills in the giver and the guess', async () => {
-  await h.as(admin).post(`/api/recording/presents/${forCat}/reveal`, {}).expect(400);
-  await h.as(admin).post(`/api/recording/presents/${forCat}/reveal`, { giverUid: cat.uid }).expect(400);
+test('a manager reveals a recorded gift, filling in the giver and the guess', async () => {
+  await h.as(manager).post(`/api/recording/presents/${forCat}/reveal`, {}).expect(400);
+  await h.as(manager).post(`/api/recording/presents/${forCat}/reveal`, { giverUid: cat.uid }).expect(400);
   const revealed = await h
-    .as(admin)
+    .as(manager)
     .post(`/api/recording/presents/${forCat}/reveal`, { giverUid: ann.uid, guessUid: bob.uid })
     .expect(200);
   assert.equal(revealed.body.giverUid, ann.uid);
   assert.equal(revealed.body.correct, false);
   // A wrong giver can be corrected.
-  const fixed = await h.as(admin).post(`/api/recording/presents/${forCat}/reveal`, { giverUid: bob.uid }).expect(200);
+  const fixed = await h.as(manager).post(`/api/recording/presents/${forCat}/reveal`, { giverUid: bob.uid }).expect(200);
   assert.equal(fixed.body.correct, true);
   // Bob now sees it as a gift he gave.
   const asBob = (await h.as(bob).get(`/api/rounds/${roundId}`).expect(200)).body.presents;

@@ -502,7 +502,7 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
   });
 
   // ---- recording ----
-  // A site admin follows a round played in person: each present as it's
+  // A family manager (or site admin) follows a round played in person: each present as it's
   // opened (matched to one in the app, or added on the spot), the guess, and
   // then the giver as each one is revealed. Givers stay out of the responses
   // until the reveal (projectForRecorder), so the recorder can play along.
@@ -537,11 +537,14 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
     }
   }
 
+  /** The recorder: always a manager of the family, checked before this is used. @param {Response} res */
+  const recorderOf = (res) => ({ ...viewerOf(res), isManager: true });
+
   /** @param {Response} res @param {string} presentId */
   async function recordedPresent(res, presentId) {
     const present = await store.getPresent(presentId);
     if (!present) throw new HttpError(404, 'That present was not found.');
-    await familyAccess(present.familyId, currentUser(res));
+    await familyAccess(present.familyId, currentUser(res), { manager: true });
     return present;
   }
 
@@ -552,17 +555,18 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
    * @param {(present: import('../game/rules.js').Present) => Partial<import('../game/rules.js').Present>} patch
    */
   async function recordChange(res, presentId, patch) {
-    const viewer = viewerOf(res);
+    const viewer = recorderOf(res);
     const { present } = await store.updatePresent(presentId, (current, currentRound) => {
       const refusal = presentActionError('record', current, currentRound.stage, viewer);
       if (refusal) throw new HttpError(currentRound.stage === 'guessing' ? 403 : 409, refusal);
       return patch(current);
     });
-    return projectForRecorder(present);
+    return projectForRecorder(present, viewer);
   }
 
-  api.get('/rounds/:roundId/recording', requireAdmin, async (req, res) => {
-    const { round, family } = await roundAccess(param(req, 'roundId'), currentUser(res));
+  api.get('/rounds/:roundId/recording', async (req, res) => {
+    const { round, family } = await roundAccess(param(req, 'roundId'), currentUser(res), { manager: true });
+    const viewer = recorderOf(res);
     const [presents, memberships] = await Promise.all([store.listPresents(round.id), store.listMemberships(family.id)]);
     const members = (await describeMembers(memberships)).filter((m) => m.status === 'member');
     res.json({
@@ -573,13 +577,14 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
         presents,
         members.map((m) => m.uid),
       ),
-      presents: presents.map(projectForRecorder),
+      me: { seesNames: viewer.isAdmin },
+      presents: presents.map((p) => projectForRecorder(p, viewer)),
     });
   });
 
   // Someone opened a present: one already in the app, or a new one by name.
-  api.post('/rounds/:roundId/recording/opened', requireAdmin, async (req, res) => {
-    const { round, family } = await roundAccess(param(req, 'roundId'), currentUser(res));
+  api.post('/rounds/:roundId/recording/opened', async (req, res) => {
+    const { round, family } = await roundAccess(param(req, 'roundId'), currentUser(res), { manager: true });
     const input = schemas.recordOpened.parse(req.body);
     await requireMember(family.id, input.receiverUid);
     if (input.guessUid) {
@@ -597,6 +602,7 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
           ...(input.guessUid !== undefined ? { guessUid: input.guessUid } : {}),
         };
       });
+      await store.audit(currentUser(res).uid, 'present.record-open', { presentId: input.presentId });
       res.json(updated);
       return;
     }
@@ -614,13 +620,13 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
       openedAt,
       recorded: true,
     };
-    const refusal = presentActionError('record', { id: '', ...present }, round.stage, viewerOf(res));
+    const refusal = presentActionError('record', { id: '', ...present }, round.stage, recorderOf(res));
     if (refusal) throw new HttpError(409, refusal);
-    res.status(201).json(projectForRecorder(await store.createPresent(present)));
+    res.status(201).json(projectForRecorder(await store.createPresent(present), recorderOf(res)));
   });
 
   // Fix the guess, or the name of a present the recorder added.
-  api.patch('/recording/presents/:presentId', requireAdmin, async (req, res) => {
+  api.patch('/recording/presents/:presentId', async (req, res) => {
     const edit = schemas.recordEdit.parse(req.body);
     const present = await recordedPresent(res, param(req, 'presentId'));
     if (edit.name !== undefined && !present.recorded) {
@@ -635,7 +641,7 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
 
   // The giver is revealed. For a present the recorder added, they say who it
   // was from (and can correct it later); otherwise the app knows.
-  api.post('/recording/presents/:presentId/reveal', requireAdmin, async (req, res) => {
+  api.post('/recording/presents/:presentId/reveal', async (req, res) => {
     const input = schemas.recordReveal.parse(req.body);
     const present = await recordedPresent(res, param(req, 'presentId'));
     const settingGiver = present.recorded && input.giverUid !== undefined;
@@ -664,9 +670,9 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
 
   // Undo "opened": a present the recorder added goes away; one from the app
   // goes back to unopened. Not once it's revealed.
-  api.delete('/recording/presents/:presentId/opened', requireAdmin, async (req, res) => {
+  api.delete('/recording/presents/:presentId/opened', async (req, res) => {
     const present = await recordedPresent(res, param(req, 'presentId'));
-    const viewer = viewerOf(res);
+    const viewer = recorderOf(res);
     if (present.recorded) {
       await store.deletePresent(present.id, (current, round) => {
         const refusal = presentActionError('record', current, round.stage, viewer);

@@ -139,6 +139,7 @@ Your family page has an **Elf desk** with your tools:
 - **Add someone without an account.** Enter their name and **Add player**.
 - **Framblywish.** If you lead a family there, **Choose a Framblywish family** links it and adds its people. Anyone without an account becomes a player you play for. **Update from Framblywish** adds people who joined later; it never removes anyone.
 - **Start a new round.** Name it and choose **Start round**.
+- **Record a round played in person** from the round page (see **Recording a round live**).
 
 In the **Who's playing** list you can make someone a manager, make a manager a member again, or remove someone.
 
@@ -150,21 +151,21 @@ On a round page, use **Playing as** to switch to a family member without an acco
 
 ## Recording a round live
 
-Many families open presents together, one person at a time, rather than each on their own phone. A site admin can follow along and record it as it happens, so the round still ends with every gift, guess and giver, and the report. Choose **Record this round live** under **Round controls** on the round page (the round must be in guessing; the recording page offers **Start guessing** if it isn't).
+Many families open presents together, one person at a time, rather than each on their own phone. A family manager (or a site admin) can follow along and record it as it happens, so the round still ends with every gift, guess and giver, and the report. Choose **Record this round live** under **Round controls** on the round page (the round must be in guessing; the recording page offers **Start guessing** if it isn't).
 
 Every box is a type-ahead: type a few letters and press Enter to take the top match, or use the arrow keys. The whole thing works from the keyboard.
 
 **1 · Opening.** For each present as it's opened:
 
 1. **Who's opening?** Santa Pack suggests the next person, following the order people opened in so far (and in the family's last recorded round). Press Enter to accept, or type someone else.
-2. **What did they open?** Pick it from that person's gifts in the app, by its name or by its shapes (type "triangle" or "blue heart"). If it isn't in the app, type what it is and choose **Add**.
+2. **What did they open?** Pick it from that person's gifts in the app by its shapes (type "triangle" or "blue heart"). Managers can't peek, so they see a gift's cloaked name until it's opened; site admins see its name too. If it isn't in the app, type what it is and choose **Add**.
 3. **Their guess** is optional; you can fill it in at the reveal instead.
 
 Choose **Record it**. **Undo** takes a mistake back.
 
 **2 · Reveal.** Then go round again in the order the presents were opened. For each one, fill in the guess and choose **Reveal the giver**: Santa Pack shows who gave it and whether the guess was right. For a present you added while opening, the app doesn't know the giver, so enter **Who was it from?** and choose **Reveal**. That fills the giver in, and they then see it under their own gifts. A giver you entered can be changed with **Change**.
 
-The recording page never shows a giver before you reveal it, so the recorder can play too. Each reveal also shows up for the receiver in the app, as if they had unwrapped it there. When everything opened is revealed, **Finish: reveal everything** completes the round and shows everyone the report.
+The recording page never shows a giver before you reveal it, so the recorder can play too. It does show the recorder everyone's guesses, and each gift's name once it's been opened, as everyone in the room hears them anyway. Each reveal also shows up for the receiver in the app, as if they had unwrapped it there. When everything opened is revealed, **Finish: reveal everything** completes the round and shows everyone the report.
 
 ## For site admins
 
@@ -172,7 +173,6 @@ The **Admin** page (in the menu) lists every account and family:
 
 - Create a family, and add people to it directly as a member or manager.
 - Make someone a site admin or remove that, and turn accounts off or back on.
-- Record a round played in person (see **Recording a round live**).
 
 Site admins can see every present, so give this role only to people you'd trust with the secrets. Deleting a family or a round also deletes its presents and their photos.
 
@@ -197,4 +197,4 @@ The camera works from the website. The first time you choose **Take photo**, you
 
 **Someone in the family doesn't want an account.** A manager can add them with **Add someone without an account** and play for them.
 
-**Can managers see my presents?** No. Managers run the round but see presents only when the round is complete, like everyone else. Only site admins can see everything.
+**Can managers see my presents?** No. Managers run the round but see presents only when the round is complete, like everyone else. A manager recording a round sees a gift's name once it's been opened in front of everyone, and its giver once it's revealed, never before. Only site admins can see everything.

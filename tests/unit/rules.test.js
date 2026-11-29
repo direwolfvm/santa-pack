@@ -179,23 +179,38 @@ test('stages move one step at a time', () => {
   assert.deepEqual(allowed.sort(), ['complete>guessing', 'giving>guessing', 'guessing>complete', 'guessing>giving']);
 });
 
-test('only site admins record, and only while guessing', () => {
-  assert.equal(presentActionError('record', present, 'guessing', viewers.admin), null);
-  assert.ok(presentActionError('record', present, 'giving', viewers.admin));
-  assert.ok(presentActionError('record', present, 'complete', viewers.admin));
+test('managers and site admins record, only while guessing', () => {
+  const manager = { uid: 'cousin', isAdmin: false, isManager: true };
+  for (const recorder of [viewers.admin, manager]) {
+    assert.equal(presentActionError('record', present, 'guessing', recorder), null);
+    assert.ok(presentActionError('record', present, 'giving', recorder));
+    assert.ok(presentActionError('record', present, 'complete', recorder));
+  }
   for (const who of /** @type {const} */ (['giver', 'receiver', 'other'])) {
     assert.ok(presentActionError('record', present, 'guessing', viewers[who]), who);
   }
 });
 
 test('the recorder sees no giver until the reveal', () => {
-  const opened = projectForRecorder({ ...present, guessUid: 'giver', openedAt: '2026-12-25T10:00:00Z' });
+  const opened = projectForRecorder({ ...present, guessUid: 'giver', openedAt: '2026-12-25T10:00:00Z' }, viewers.admin);
   assert.equal('giverUid' in opened, false);
   assert.equal(opened.giverKnown, true);
-  const revealed = projectForRecorder({ ...present, guessUid: 'giver', revealedAt: '2026-12-25T11:00:00Z' });
+  const revealed = projectForRecorder(
+    { ...present, guessUid: 'giver', revealedAt: '2026-12-25T11:00:00Z' },
+    viewers.admin,
+  );
   assert.equal(revealed.giverUid, 'giver');
   assert.equal(revealed.correct, true);
-  assert.equal(projectForRecorder({ ...present, giverUid: null }).giverKnown, false);
+  assert.equal(projectForRecorder({ ...present, giverUid: null }, viewers.admin).giverKnown, false);
+});
+
+test('a recording manager sees a gift’s name only once it is opened', () => {
+  const manager = { uid: 'cousin', isAdmin: false, isManager: true };
+  const unopened = projectForRecorder(present, manager);
+  assert.equal('name' in unopened, false);
+  assert.equal(unopened.cloakedName, present.cloakedName);
+  assert.equal(projectForRecorder({ ...present, openedAt: '2026-12-25T10:00:00Z' }, manager).name, present.name);
+  assert.equal(projectForRecorder(present, viewers.admin).name, present.name);
 });
 
 test('a guess is neither right nor wrong while the giver is unknown', () => {
