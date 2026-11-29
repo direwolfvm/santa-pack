@@ -193,7 +193,7 @@ function stageControls() {
     h('h2', { id: 'stage-heading' }, 'Round controls'),
     h('p', { class: 'muted' }, 'As a manager you move the round along. You still can’t peek at anyone’s gifts.'),
     h('div', { class: 'stage-controls' }, buttons),
-    view.me.isAdmin && stage !== 'complete'
+    stage !== 'complete'
       ? h(
           'p',
           null,

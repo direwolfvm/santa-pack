@@ -31,6 +31,7 @@
  * @typedef {object} Viewer
  * @property {string} uid
  * @property {boolean} isAdmin Site administrator.
+ * @property {boolean} [isManager] A manager of the present's family (only recording asks).
  */
 
 /** @type {readonly Stage[]} */
@@ -186,9 +187,9 @@ export function roundProgress(presents, memberUids, stage) {
 /**
  * Why an action on a present is refused, or null when it is allowed.
  *
- * Recording is for site admins following a round played in person: while the
- * round is guessing they note each present as it's opened, the guess, and then
- * the giver as it's revealed.
+ * Recording is for family managers and site admins following a round played
+ * in person: while the round is guessing they note each present as it's
+ * opened, the guess, and then the giver as it's revealed.
  *
  * @param {'edit' | 'delete' | 'guess' | 'reveal' | 'record'} action
  * @param {Present} present
@@ -213,25 +214,31 @@ export function presentActionError(action, present, stage, viewer) {
       if (viewer.uid !== present.receiverUid) return 'Only the receiver can reveal this present.';
       return stage === 'guessing' ? null : 'Presents can only be revealed while the round is guessing.';
     case 'record':
-      if (!viewer.isAdmin) return 'Only site admins can record a round.';
+      if (!viewer.isAdmin && !viewer.isManager) return 'Only family managers can record a round.';
       return stage === 'guessing' ? null : 'A round can only be recorded while it is guessing.';
   }
 }
 
 /**
- * What the recorder sees of a present. The recorder is a site admin, who may
- * see everything, but is usually playing too: the giver stays out of the
- * response until the present is revealed, so the recording screen can't spoil
- * the game. `giverKnown` says whether revealing it needs the giver entered.
+ * What the recorder sees of a present. Givers stay out of the response until
+ * the present is revealed, so the recording screen can't spoil the game for a
+ * recorder who is playing too. `giverKnown` says whether revealing it needs
+ * the giver entered.
+ *
+ * A manager may record but may not peek, so a manager sees a gift's name only
+ * once it has been opened in front of everyone; before that they match it by
+ * its cloaked name. Site admins, who may see everything, also get the names.
  *
  * @param {Present} present
+ * @param {Viewer} viewer
  */
-export function projectForRecorder(present) {
+export function projectForRecorder(present, viewer) {
   const revealed = Boolean(present.revealedAt);
+  const opened = Boolean(present.openedAt) || revealed;
   return {
     id: present.id,
     receiverUid: present.receiverUid,
-    name: present.name,
+    ...(opened || viewer.isAdmin ? { name: present.name } : {}),
     cloakedName: present.cloakedName,
     guessUid: present.guessUid,
     openedAt: present.openedAt ?? null,

@@ -6,7 +6,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { createStore } from '../../server/firebase/store.js';
 import { TENANT_ID } from '../../playwright.config.js';
 
-// A site admin records a round played in person, from the first gift opened
+// A family manager records a round played in person, from the first gift opened
 // to the report. The family is set up directly in the emulators.
 const admin = initializeApp({ projectId: 'demo-santa-pack' }, `e2e-record-${randomUUID()}`);
 const tenantAuth = getAuth(admin).tenantManager().authForTenant(TENANT_ID);
@@ -41,7 +41,8 @@ test('record a round live: opening, reveal, report', async ({ page }) => {
     if (message.type() === 'error') problems.push(message.text());
   });
 
-  const rec = await person('Rec', 'admin');
+  // A manager, not a site admin: they match gifts by shapes, never seeing a name before it's opened.
+  const rec = await person('Rec');
   const ann = await person('Ann');
   const bob = await person('Bob');
   const cat = await person('Cat');
@@ -87,7 +88,8 @@ test('record a round live: opening, reveal, report', async ({ page }) => {
   await expect(gift).toBeFocused();
   await expect(page.getByText('1 gift for Bob in the app')).toBeVisible();
   await gift.fill('tri');
-  await expect(page.getByRole('option', { name: /Kazoo/ })).toBeVisible();
+  await expect(page.getByRole('option', { name: '🔺 🟦 💛' })).toBeVisible();
+  await expect(page.getByText('Kazoo')).toHaveCount(0);
   await gift.press('Enter');
   await expect(guess).toBeFocused();
   await guess.fill('an');
@@ -133,7 +135,7 @@ test('record a round live: opening, reveal, report', async ({ page }) => {
   await page.getByRole('button', { name: /1 · Opening/ }).click();
   await opener.fill('cat');
   await opener.press('Enter');
-  await gift.fill('fon');
+  await gift.fill('star');
   await gift.press('Enter');
   await guess.fill('ann');
   await guess.press('Enter');

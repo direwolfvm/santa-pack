@@ -7,7 +7,7 @@ import { shapeWords } from '../../../server/game/shapes.js';
 import { announce, confirmDialog, emptyState, stageBadge, table, withBusy } from '../lib/ui.js';
 
 /**
- * Recording a round played in person (site admins only). Two steps, usually
+ * Recording a round played in person (family managers and site admins). Two steps, usually
  * one after the other:
  *
  * 1. Opening: person by person, who opened what (matched to a gift in the
@@ -17,17 +17,19 @@ import { announce, confirmDialog, emptyState, stageBadge, table, withBusy } from
  *    who it was, which fills them in.
  *
  * The server leaves givers out until each reveal, so the recorder can play too.
+ * A manager also doesn't get a gift's name until it's opened (managers can't
+ * peek), so they pick gifts by their cloaked names.
  *
  * @typedef {'giving' | 'guessing' | 'complete'} Stage
  * @typedef {{ uid: string, displayName: string, guest?: boolean }} Member
  * @typedef {{
- *   id: string, receiverUid: string, name: string, cloakedName: string, guessUid: string | null,
+ *   id: string, receiverUid: string, name?: string, cloakedName: string, guessUid: string | null,
  *   openedAt: string | null, revealed: boolean, recorded: boolean, giverKnown: boolean,
  *   giverUid?: string | null, correct?: boolean | null,
  * }} RecPresent
  * @typedef {{
  *   round: { id: string, familyId: string, familyName: string, name: string, stage: Stage },
- *   members: Member[], order: string[], presents: RecPresent[],
+ *   members: Member[], order: string[], presents: RecPresent[], me: { seesNames: boolean },
  * }} Recording
  * @typedef {'opening' | 'reveal'} Step
  */
@@ -209,8 +211,8 @@ function openingSection() {
     options: () =>
       unopenedFor(person.selected?.value ?? '').map((p) => ({
         value: p.id,
-        label: p.name,
-        hint: p.cloakedName,
+        label: p.name ?? p.cloakedName,
+        hint: p.name ? p.cloakedName : undefined,
         keywords: `${p.cloakedName} ${shapeWords(p.cloakedName)}`,
       })),
     addNew: (text) => `Add “${text}”, not in the app`,
@@ -224,7 +226,7 @@ function openingSection() {
     giftHint.textContent = !pick
       ? ''
       : count
-        ? `${count} ${count === 1 ? 'gift' : 'gifts'} for ${pick.label} in the app. Pick one, or type what it is.`
+        ? `${count} ${count === 1 ? 'gift' : 'gifts'} for ${pick.label} in the app. Pick one${rec.me.seesNames ? '' : ' by its shapes'}, or type what it is.`
         : `No gifts for ${pick.label} in the app. Type what it is.`;
     gift.set(null);
     guess.set(null);
