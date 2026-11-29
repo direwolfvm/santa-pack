@@ -32,3 +32,10 @@ test('a fresh name avoids names already in the round', () => {
     taken.add(name);
   }
 });
+
+test('every shape has words, for type-ahead', async () => {
+  const { SHAPE_WORDS, shapeWords } = await import('../../server/game/shapes.js');
+  for (const shape of SHAPES) assert.ok(SHAPE_WORDS[shape], shape);
+  assert.equal(shapeWords('🔺 🟦 💛'), 'red triangle up blue square yellow heart');
+  assert.equal(shapeWords('Operation Mistletoe'), '');
+});

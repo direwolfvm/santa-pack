@@ -33,11 +33,15 @@ import {
  * @typedef {{ totals: { presents: number, guessed: number, revealed: number }, people: PersonProgress[] }} Progress
  * @typedef {{
  *   round: { id: string, familyId: string, familyName: string, name: string, stage: Stage },
- *   me: { uid: string, isManager: boolean, actingAsGuest: boolean },
+ *   me: { uid: string, isManager: boolean, isAdmin: boolean, actingAsGuest: boolean },
  *   members: Member[],
  *   presents: PresentView[],
  *   progress: Progress,
+ *   report: Report | null,
  * }} RoundView
+ * @typedef {{ uid: string, received: number, guessedRight: number, gave: number, gaveGuessed: number }} ReportRow
+ * @typedef {{ people: ReportRow[], bestGuessers: string[], mostGuessed: string[], leastGuessed: string[] }} Report
+ *   Sent once the round is complete. Each title lists everyone tied for it.
  */
 
 const COPY = /** @type {Record<Stage, [string, string]>} */ ({
@@ -189,6 +193,14 @@ function stageControls() {
     h('h2', { id: 'stage-heading' }, 'Round controls'),
     h('p', { class: 'muted' }, 'As a manager you move the round along. You still can’t peek at anyone’s gifts.'),
     h('div', { class: 'stage-controls' }, buttons),
+    view.me.isAdmin && stage !== 'complete'
+      ? h(
+          'p',
+          null,
+          h('a', { href: `/record.html?id=${encodeURIComponent(view.round.id)}` }, 'Record this round live'),
+          h('span', { class: 'muted' }, ' · for following the gift opening in person'),
+        )
+      : null,
   );
 }
 
@@ -461,14 +473,6 @@ function revealSection() {
       ),
     ),
   );
-  const scores = view.members
-    .map((m) => {
-      const received = view.presents.filter((p) => p.receiverUid === m.uid);
-      return { name: m.displayName, right: received.filter((p) => p.correct).length, total: received.length };
-    })
-    .filter((s) => s.total > 0)
-    .sort((a, b) => b.right - a.right);
-
   return h(
     'section',
     { 'aria-labelledby': 'reveal-heading' },
@@ -476,18 +480,50 @@ function revealSection() {
     rows.length
       ? table(['From', 'To', 'Gift', 'Cloaked name', 'Guess', 'Result', 'Photos'], rows, 'All gifts')
       : emptyState('No gifts were given in this round.'),
-    scores.length
-      ? h(
-          'div',
-          { class: 'panel' },
-          h('h3', null, 'Best guessers'),
-          table(
-            ['Name', 'Right guesses'],
-            scores.map((s) => h('tr', null, h('td', null, s.name), h('td', null, `${s.right} of ${s.total}`))),
-            'Guessing scores',
-          ),
-        )
-      : null,
+    reportSection(),
+  );
+}
+
+/** Best guesser, most guessed and least guessed, then everyone's scores. */
+function reportSection() {
+  const report = view.report;
+  const rows = (report?.people ?? []).filter((p) => p.received || p.gave);
+  if (!report || !rows.length) return null;
+  /** @param {string[]} uids */
+  const names = (uids) => (uids.length ? uids.map(nameOf).join(' & ') : 'Nobody yet');
+  /** @param {string} title @param {string[]} uids @param {string} detail */
+  const award = (title, uids, detail) =>
+    h(
+      'div',
+      { class: 'award' },
+      h('p', { class: 'award__title' }, title),
+      h('p', { class: 'award__name' }, names(uids)),
+      h('p', { class: 'muted' }, detail),
+    );
+  return h(
+    'div',
+    { class: 'panel', 'aria-labelledby': 'report-heading' },
+    h('h3', { id: 'report-heading' }, 'Who knew their Santas'),
+    h(
+      'div',
+      { class: 'award-grid' },
+      award('Best guesser', report.bestGuessers, 'Guessed the most givers right.'),
+      award('Most guessed', report.mostGuessed, 'Their gifts were guessed right most often.'),
+      award('Least guessed', report.leastGuessed, 'The sneakiest Santa: hardest to guess.'),
+    ),
+    table(
+      ['Name', 'Guessed right', 'Their gifts guessed'],
+      rows.map((p) =>
+        h(
+          'tr',
+          null,
+          h('td', null, nameOf(p.uid)),
+          h('td', null, p.received ? `${p.guessedRight} of ${p.received}` : '—'),
+          h('td', null, p.gave ? `${p.gaveGuessed} of ${p.gave}` : '—'),
+        ),
+      ),
+      'Guessing scores',
+    ),
   );
 }
 

@@ -6,8 +6,10 @@ import {
   PHOTO_KINDS,
   photoActionError,
   presentActionError,
+  projectForRecorder,
   projectPresent,
   roundProgress,
+  roundReport,
   STAGES,
 } from '../game/rules.js';
 import { framblyGuestUid } from './framblywish.js';
@@ -60,6 +62,14 @@ const schemas = {
     .object({ role: z.enum(['user', 'admin']), disabled: z.boolean() })
     .partial()
     .refine((value) => Object.keys(value).length > 0, 'Nothing to change.'),
+  recordOpened: z
+    .object({ receiverUid: id, presentId: id.optional(), name: name.optional(), guessUid: id.nullable().optional() })
+    .refine((value) => value.presentId || value.name, 'Choose a gift or type what it is.'),
+  recordEdit: z
+    .object({ name, guessUid: id.nullable() })
+    .partial()
+    .refine((value) => Object.keys(value).length > 0, 'Nothing to change.'),
+  recordReveal: z.object({ giverUid: id.optional(), guessUid: id.nullable().optional() }),
   addMember: z.object({ uid: id, familyRole: z.enum(['member', 'manager']).default('member') }),
 };
 
@@ -347,9 +357,16 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
     const members = (await describeMembers(memberships)).filter((m) => m.status === 'member');
     res.json({
       round: { id: round.id, familyId: family.id, familyName: family.name, name: round.name, stage: round.stage },
-      me: { uid: viewer.uid, isManager, actingAsGuest: viewer.guest },
+      me: { uid: viewer.uid, isManager, isAdmin: viewer.isAdmin, actingAsGuest: viewer.guest },
       members,
       presents: presents.map((p) => projectPresent(p, round.stage, viewer)).filter(Boolean),
+      report:
+        round.stage === 'complete'
+          ? roundReport(
+              presents,
+              members.map((m) => m.uid),
+            )
+          : null,
       progress: roundProgress(
         presents,
         members.map((m) => m.uid),
@@ -482,6 +499,188 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
     });
     await photos.removeAll(photoPrefix(existing, { id: existing.roundId }, existing));
     res.status(204).end();
+  });
+
+  // ---- recording ----
+  // A site admin follows a round played in person: each present as it's
+  // opened (matched to one in the app, or added on the spot), the guess, and
+  // then the giver as each one is revealed. Givers stay out of the responses
+  // until the reveal (projectForRecorder), so the recorder can play along.
+
+  /**
+   * The order people usually open in: this round's so far, then the family's
+   * last recorded round, then everyone else.
+   * @param {import('./store.js').Round} round @param {import('../game/rules.js').Present[]} presents @param {string[]} memberUids
+   */
+  async function openingOrder(round, presents, memberUids) {
+    /** @param {import('../game/rules.js').Present[]} list */
+    const openers = (list) =>
+      list
+        .filter((p) => p.openedAt)
+        .sort((a, b) => String(a.openedAt).localeCompare(String(b.openedAt)))
+        .map((p) => p.receiverUid);
+    const earlier = (await store.listRounds(round.familyId)).filter((r) => r.id !== round.id).reverse();
+    /** @type {string[]} */
+    let previous = [];
+    for (const other of earlier) {
+      previous = openers(await store.listPresents(other.id));
+      if (previous.length) break;
+    }
+    const members = new Set(memberUids);
+    return [...new Set([...openers(presents), ...previous, ...memberUids])].filter((uid) => members.has(uid));
+  }
+
+  /** A family member, for receivers, guesses and givers. @param {string} familyId @param {string} uid */
+  async function requireMember(familyId, uid) {
+    if ((await store.getMembership(familyId, uid))?.status !== 'member') {
+      throw new HttpError(400, 'Choose someone in this family.');
+    }
+  }
+
+  /** @param {Response} res @param {string} presentId */
+  async function recordedPresent(res, presentId) {
+    const present = await store.getPresent(presentId);
+    if (!present) throw new HttpError(404, 'That present was not found.');
+    await familyAccess(present.familyId, currentUser(res));
+    return present;
+  }
+
+  /**
+   * Change a present for the recorder and return what the recorder sees. The
+   * rules are checked again in the transaction.
+   * @param {Response} res @param {string} presentId
+   * @param {(present: import('../game/rules.js').Present) => Partial<import('../game/rules.js').Present>} patch
+   */
+  async function recordChange(res, presentId, patch) {
+    const viewer = viewerOf(res);
+    const { present } = await store.updatePresent(presentId, (current, currentRound) => {
+      const refusal = presentActionError('record', current, currentRound.stage, viewer);
+      if (refusal) throw new HttpError(currentRound.stage === 'guessing' ? 403 : 409, refusal);
+      return patch(current);
+    });
+    return projectForRecorder(present);
+  }
+
+  api.get('/rounds/:roundId/recording', requireAdmin, async (req, res) => {
+    const { round, family } = await roundAccess(param(req, 'roundId'), currentUser(res));
+    const [presents, memberships] = await Promise.all([store.listPresents(round.id), store.listMemberships(family.id)]);
+    const members = (await describeMembers(memberships)).filter((m) => m.status === 'member');
+    res.json({
+      round: { id: round.id, familyId: family.id, familyName: family.name, name: round.name, stage: round.stage },
+      members,
+      order: await openingOrder(
+        round,
+        presents,
+        members.map((m) => m.uid),
+      ),
+      presents: presents.map(projectForRecorder),
+    });
+  });
+
+  // Someone opened a present: one already in the app, or a new one by name.
+  api.post('/rounds/:roundId/recording/opened', requireAdmin, async (req, res) => {
+    const { round, family } = await roundAccess(param(req, 'roundId'), currentUser(res));
+    const input = schemas.recordOpened.parse(req.body);
+    await requireMember(family.id, input.receiverUid);
+    if (input.guessUid) {
+      if (input.guessUid === input.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
+      await requireMember(family.id, input.guessUid);
+    }
+    const openedAt = new Date().toISOString();
+    if (input.presentId) {
+      const updated = await recordChange(res, input.presentId, (current) => {
+        if (current.roundId !== round.id || current.receiverUid !== input.receiverUid) {
+          throw new HttpError(400, 'That gift isn’t for them in this round.');
+        }
+        return {
+          openedAt: current.openedAt ?? openedAt,
+          ...(input.guessUid !== undefined ? { guessUid: input.guessUid } : {}),
+        };
+      });
+      res.json(updated);
+      return;
+    }
+    /** @type {Omit<import('../game/rules.js').Present, 'id'>} */
+    const present = {
+      roundId: round.id,
+      familyId: family.id,
+      giverUid: null,
+      receiverUid: input.receiverUid,
+      name: /** @type {string} */ (input.name),
+      description: '',
+      cloakedName: await roundShapeName(round.id),
+      guessUid: input.guessUid ?? null,
+      revealedAt: null,
+      openedAt,
+      recorded: true,
+    };
+    const refusal = presentActionError('record', { id: '', ...present }, round.stage, viewerOf(res));
+    if (refusal) throw new HttpError(409, refusal);
+    res.status(201).json(projectForRecorder(await store.createPresent(present)));
+  });
+
+  // Fix the guess, or the name of a present the recorder added.
+  api.patch('/recording/presents/:presentId', requireAdmin, async (req, res) => {
+    const edit = schemas.recordEdit.parse(req.body);
+    const present = await recordedPresent(res, param(req, 'presentId'));
+    if (edit.name !== undefined && !present.recorded) {
+      throw new HttpError(403, 'Only the giver can rename a gift they added.');
+    }
+    if (edit.guessUid) {
+      if (edit.guessUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
+      await requireMember(present.familyId, edit.guessUid);
+    }
+    res.json(await recordChange(res, present.id, () => edit));
+  });
+
+  // The giver is revealed. For a present the recorder added, they say who it
+  // was from (and can correct it later); otherwise the app knows.
+  api.post('/recording/presents/:presentId/reveal', requireAdmin, async (req, res) => {
+    const input = schemas.recordReveal.parse(req.body);
+    const present = await recordedPresent(res, param(req, 'presentId'));
+    const settingGiver = present.recorded && input.giverUid !== undefined;
+    if (settingGiver) {
+      if (input.giverUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
+      await requireMember(present.familyId, /** @type {string} */ (input.giverUid));
+    }
+    if (input.guessUid) {
+      if (input.guessUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
+      await requireMember(present.familyId, input.guessUid);
+    }
+    const now = new Date().toISOString();
+    const revealed = await recordChange(res, present.id, (current) => {
+      const giverUid = settingGiver ? /** @type {string} */ (input.giverUid) : current.giverUid;
+      if (!giverUid) throw new HttpError(400, 'Who was it from?');
+      return {
+        giverUid,
+        revealedAt: current.revealedAt ?? now,
+        openedAt: current.openedAt ?? now,
+        ...(input.guessUid !== undefined ? { guessUid: input.guessUid } : {}),
+      };
+    });
+    await store.audit(currentUser(res).uid, 'present.record-reveal', { presentId: present.id });
+    res.json(revealed);
+  });
+
+  // Undo "opened": a present the recorder added goes away; one from the app
+  // goes back to unopened. Not once it's revealed.
+  api.delete('/recording/presents/:presentId/opened', requireAdmin, async (req, res) => {
+    const present = await recordedPresent(res, param(req, 'presentId'));
+    const viewer = viewerOf(res);
+    if (present.recorded) {
+      await store.deletePresent(present.id, (current, round) => {
+        const refusal = presentActionError('record', current, round.stage, viewer);
+        if (refusal) throw new HttpError(409, refusal);
+        if (current.revealedAt) throw new HttpError(409, 'That present has already been revealed.');
+      });
+      res.status(204).end();
+      return;
+    }
+    const reopened = await recordChange(res, present.id, (current) => {
+      if (current.revealedAt) throw new HttpError(409, 'That present has already been revealed.');
+      return { openedAt: null };
+    });
+    res.json(reopened);
   });
 
   // ---- photos ----

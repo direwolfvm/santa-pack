@@ -16,7 +16,7 @@ export default defineConfig({
     sourcemap: true,
     rollupOptions: {
       input: Object.fromEntries(
-        ['index', 'login', 'verify', 'action', 'help', 'family', 'round', 'profile', 'admin'].map((name) => [
+        ['index', 'login', 'verify', 'action', 'help', 'family', 'round', 'record', 'profile', 'admin'].map((name) => [
           name,
           page(name),
         ]),

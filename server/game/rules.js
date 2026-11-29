@@ -10,13 +10,15 @@
  * @property {string} id
  * @property {string} roundId
  * @property {string} familyId
- * @property {string} giverUid
+ * @property {string | null} giverUid Null for a present recorded live whose giver isn't known yet.
  * @property {string} receiverUid
  * @property {string} name
  * @property {string} description
  * @property {string} cloakedName
  * @property {string | null} guessUid
- * @property {string | null} revealedAt ISO timestamp, set once by the receiver.
+ * @property {string | null} revealedAt ISO timestamp, set once by the receiver (or the recorder).
+ * @property {string | null} [openedAt] When the recorder saw it opened in person, for the order of the reveal.
+ * @property {boolean} [recorded] Added by the recorder while it was opened, rather than by its giver.
  * @property {string} [sourceGiftId] The Framblywish gift this was brought over from.
  * @property {{ name: string, receiverUid: string }} [source] What Framblywish last said, to notice changes there.
  * @property {Partial<Record<PhotoKind, string>>} [photos] When each photo was added (ISO timestamp).
@@ -49,6 +51,14 @@ function photosOf(present, kinds) {
     if (at) shown[kind] = at;
   }
   return shown;
+}
+
+/**
+ * Whether the guess was right: null with no guess, or no giver recorded yet.
+ * @param {Present} present
+ */
+export function guessedRight(present) {
+  return present.guessUid && present.giverUid ? present.guessUid === present.giverUid : null;
 }
 
 /** Stage changes a manager may make: forward one step, or back one step to reopen. */
@@ -92,7 +102,7 @@ export function projectPresent(present, stage, viewer) {
     cloakedName: present.cloakedName,
     guessUid: present.guessUid,
     revealed: Boolean(present.revealedAt),
-    correct: present.guessUid ? present.guessUid === present.giverUid : null,
+    correct: guessedRight(present),
     photos: photosOf(present, PHOTO_KINDS),
     fromFramblywish: Boolean(present.sourceGiftId),
   };
@@ -176,7 +186,11 @@ export function roundProgress(presents, memberUids, stage) {
 /**
  * Why an action on a present is refused, or null when it is allowed.
  *
- * @param {'edit' | 'delete' | 'guess' | 'reveal'} action
+ * Recording is for site admins following a round played in person: while the
+ * round is guessing they note each present as it's opened, the guess, and then
+ * the giver as it's revealed.
+ *
+ * @param {'edit' | 'delete' | 'guess' | 'reveal' | 'record'} action
  * @param {Present} present
  * @param {Stage} stage
  * @param {Viewer} viewer
@@ -198,5 +212,89 @@ export function presentActionError(action, present, stage, viewer) {
     case 'reveal':
       if (viewer.uid !== present.receiverUid) return 'Only the receiver can reveal this present.';
       return stage === 'guessing' ? null : 'Presents can only be revealed while the round is guessing.';
+    case 'record':
+      if (!viewer.isAdmin) return 'Only site admins can record a round.';
+      return stage === 'guessing' ? null : 'A round can only be recorded while it is guessing.';
   }
+}
+
+/**
+ * What the recorder sees of a present. The recorder is a site admin, who may
+ * see everything, but is usually playing too: the giver stays out of the
+ * response until the present is revealed, so the recording screen can't spoil
+ * the game. `giverKnown` says whether revealing it needs the giver entered.
+ *
+ * @param {Present} present
+ */
+export function projectForRecorder(present) {
+  const revealed = Boolean(present.revealedAt);
+  return {
+    id: present.id,
+    receiverUid: present.receiverUid,
+    name: present.name,
+    cloakedName: present.cloakedName,
+    guessUid: present.guessUid,
+    openedAt: present.openedAt ?? null,
+    revealed,
+    recorded: Boolean(present.recorded),
+    giverKnown: Boolean(present.giverUid),
+    ...(revealed ? { giverUid: present.giverUid, correct: guessedRight(present) } : {}),
+  };
+}
+
+/**
+ * The end-of-round report, for a complete round. Presents whose giver was
+ * never recorded don't count.
+ *
+ * - Best guesser: the most givers guessed right; a tie goes to whoever
+ *   guessed a larger share of their gifts.
+ * - Most guessed: the giver whose gifts were guessed right the largest share
+ *   of the time; a tie goes to whoever was guessed right more often.
+ * - Least guessed: the sneakiest Santa, guessed right the smallest share of
+ *   the time; a tie goes to whoever gave more gifts.
+ *
+ * Each title lists everyone still tied, and is empty when nobody qualifies
+ * (no right guesses, or no gifts given).
+ *
+ * @param {Present[]} presents
+ * @param {string[]} memberUids
+ */
+export function roundReport(presents, memberUids) {
+  const known = presents.filter((p) => p.giverUid);
+  const right = (/** @type {Present} */ p) => guessedRight(p) === true;
+  const people = memberUids.map((uid) => {
+    const received = known.filter((p) => p.receiverUid === uid);
+    const given = known.filter((p) => p.giverUid === uid);
+    return {
+      uid,
+      received: received.length,
+      guessedRight: received.filter(right).length,
+      gave: given.length,
+      gaveGuessed: given.filter(right).length,
+    };
+  });
+  /** @typedef {(typeof people)[number]} Row */
+  /** Everyone with the highest score, each score breaking ties in the one before. @param {Row[]} list @param {((p: Row) => number)[]} scores */
+  const top = (list, scores) => {
+    let tied = list;
+    for (const score of scores) {
+      const best = Math.max(...tied.map(score));
+      tied = tied.filter((p) => score(p) === best);
+    }
+    return tied.map((p) => p.uid);
+  };
+  const givers = people.filter((p) => p.gave > 0);
+  const share = (/** @type {Row} */ p) => p.gaveGuessed / p.gave;
+  return {
+    people,
+    bestGuessers: top(
+      people.filter((p) => p.guessedRight > 0),
+      [(p) => p.guessedRight, (p) => p.guessedRight / p.received],
+    ),
+    mostGuessed: top(
+      givers.filter((p) => p.gaveGuessed > 0),
+      [share, (p) => p.gaveGuessed],
+    ),
+    leastGuessed: top(givers, [(p) => -share(p), (p) => p.gave]),
+  };
 }

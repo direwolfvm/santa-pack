@@ -91,7 +91,15 @@ While guessing, the round progress shows only totals ("4 gifts, 2 guessed, 1 unw
 
 ### 3. The reveal
 
-When the guessing is done, a manager chooses **Reveal everything**. Everyone in the family now sees every present: who gave it, who got it, the guess, whether it was right, and all the photos. **Best guessers** shows who knew their Santas best.
+When the guessing is done, a manager chooses **Reveal everything**. Everyone in the family now sees every present: who gave it, who got it, the guess, whether it was right, and all the photos.
+
+**Who knew their Santas** names three winners, and shows everyone's scores:
+
+- **Best guesser:** guessed the most givers right. A tie goes to whoever got a bigger share of their gifts right.
+- **Most guessed:** the giver whose gifts were guessed right the biggest share of the time.
+- **Least guessed:** the sneakiest Santa, guessed right the smallest share of the time. A tie goes to whoever gave more gifts.
+
+If several people are still tied, they share the title.
 
 A manager can **Reopen guessing** if the reveal came too early.
 
@@ -140,12 +148,31 @@ On a round page, **Round controls** move the round along: **Start guessing**, **
 
 On a round page, use **Playing as** to switch to a family member without an account. You then see exactly what they would see, and can give, guess, take their photos and unwrap for them. Switch back to **Myself** to play as yourself. You can only play for people without an account, never for someone who has one.
 
+## Recording a round live
+
+Many families open presents together, one person at a time, rather than each on their own phone. A site admin can follow along and record it as it happens, so the round still ends with every gift, guess and giver, and the report. Choose **Record this round live** under **Round controls** on the round page (the round must be in guessing; the recording page offers **Start guessing** if it isn't).
+
+Every box is a type-ahead: type a few letters and press Enter to take the top match, or use the arrow keys. The whole thing works from the keyboard.
+
+**1 · Opening.** For each present as it's opened:
+
+1. **Who's opening?** Santa Pack suggests the next person, following the order people opened in so far (and in the family's last recorded round). Press Enter to accept, or type someone else.
+2. **What did they open?** Pick it from that person's gifts in the app, by its name or by its shapes (type "triangle" or "blue heart"). If it isn't in the app, type what it is and choose **Add**.
+3. **Their guess** is optional; you can fill it in at the reveal instead.
+
+Choose **Record it**. **Undo** takes a mistake back.
+
+**2 · Reveal.** Then go round again in the order the presents were opened. For each one, fill in the guess and choose **Reveal the giver**: Santa Pack shows who gave it and whether the guess was right. For a present you added while opening, the app doesn't know the giver, so enter **Who was it from?** and choose **Reveal**. That fills the giver in, and they then see it under their own gifts. A giver you entered can be changed with **Change**.
+
+The recording page never shows a giver before you reveal it, so the recorder can play too. Each reveal also shows up for the receiver in the app, as if they had unwrapped it there. When everything opened is revealed, **Finish: reveal everything** completes the round and shows everyone the report.
+
 ## For site admins
 
 The **Admin** page (in the menu) lists every account and family:
 
 - Create a family, and add people to it directly as a member or manager.
 - Make someone a site admin or remove that, and turn accounts off or back on.
+- Record a round played in person (see **Recording a round live**).
 
 Site admins can see every present, so give this role only to people you'd trust with the secrets. Deleting a family or a round also deletes its presents and their photos.
 

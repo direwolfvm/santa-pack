@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canMoveStage,
+  guessedRight,
   photoActionError,
   presentActionError,
+  projectForRecorder,
   projectPresent,
   roundProgress,
+  roundReport,
   STAGES,
 } from '../../server/game/rules.js';
 
@@ -174,4 +177,64 @@ test('no new guesses after a reveal', () => {
 test('stages move one step at a time', () => {
   const allowed = STAGES.flatMap((from) => STAGES.filter((to) => canMoveStage(from, to)).map((to) => `${from}>${to}`));
   assert.deepEqual(allowed.sort(), ['complete>guessing', 'giving>guessing', 'guessing>complete', 'guessing>giving']);
+});
+
+test('only site admins record, and only while guessing', () => {
+  assert.equal(presentActionError('record', present, 'guessing', viewers.admin), null);
+  assert.ok(presentActionError('record', present, 'giving', viewers.admin));
+  assert.ok(presentActionError('record', present, 'complete', viewers.admin));
+  for (const who of /** @type {const} */ (['giver', 'receiver', 'other'])) {
+    assert.ok(presentActionError('record', present, 'guessing', viewers[who]), who);
+  }
+});
+
+test('the recorder sees no giver until the reveal', () => {
+  const opened = projectForRecorder({ ...present, guessUid: 'giver', openedAt: '2026-12-25T10:00:00Z' });
+  assert.equal('giverUid' in opened, false);
+  assert.equal(opened.giverKnown, true);
+  const revealed = projectForRecorder({ ...present, guessUid: 'giver', revealedAt: '2026-12-25T11:00:00Z' });
+  assert.equal(revealed.giverUid, 'giver');
+  assert.equal(revealed.correct, true);
+  assert.equal(projectForRecorder({ ...present, giverUid: null }).giverKnown, false);
+});
+
+test('a guess is neither right nor wrong while the giver is unknown', () => {
+  assert.equal(guessedRight({ ...present, giverUid: null, guessUid: 'cousin' }), null);
+  assert.equal(guessedRight({ ...present, guessUid: 'cousin' }), false);
+});
+
+test('the round report', () => {
+  /** @param {string} giverUid @param {string} receiverUid @param {string | null} guessUid @returns {import('../../server/game/rules.js').Present} */
+  const gift = (giverUid, receiverUid, guessUid) => ({ ...present, giverUid, receiverUid, guessUid });
+  const report = roundReport(
+    [
+      gift('a', 'b', 'a'), // b guesses a: right
+      gift('a', 'c', 'a'), // c guesses a: right
+      gift('b', 'c', 'b'), // c guesses b: right
+      gift('b', 'd', 'c'), // d guesses c: wrong
+      gift('c', 'a', 'b'), // a guesses b: wrong
+      gift('d', 'a', null), // nobody guesses d
+      gift('d', 'b', 'c'), // b guesses c: wrong
+      { ...gift('x', 'b', 'c'), giverUid: null }, // giver never recorded: left out
+    ],
+    ['a', 'b', 'c', 'd', 'e'],
+  );
+  assert.deepEqual(report.bestGuessers, ['c']); // 2 right
+  assert.deepEqual(report.mostGuessed, ['a']); // 2 of 2
+  // c (0 of 1) and d (0 of 2) were never guessed; d gave more, so d is sneakiest.
+  assert.deepEqual(report.leastGuessed, ['d']);
+  assert.deepEqual(
+    report.people.find((p) => p.uid === 'b'),
+    { uid: 'b', received: 2, guessedRight: 1, gave: 2, gaveGuessed: 1 },
+  );
+});
+
+test('report ties and an empty round', () => {
+  /** @param {string} giverUid @param {string} receiverUid @param {string | null} guessUid @returns {import('../../server/game/rules.js').Present} */
+  const gift = (giverUid, receiverUid, guessUid) => ({ ...present, giverUid, receiverUid, guessUid });
+  const tied = roundReport([gift('a', 'b', 'a'), gift('b', 'a', 'b')], ['a', 'b']);
+  assert.deepEqual(tied.bestGuessers, ['a', 'b']);
+  assert.deepEqual(tied.mostGuessed, ['a', 'b']);
+  const empty = roundReport([], ['a']);
+  assert.deepEqual([empty.bestGuessers, empty.mostGuessed, empty.leastGuessed], [[], [], []]);
 });
