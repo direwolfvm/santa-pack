@@ -1005,3 +1005,106 @@ button.danger {
   font-size: 0.9em;
   overflow-wrap: anywhere;
 }
+
+/* Type-ahead picker (app/src/lib/typeahead.js) */
+.typeahead {
+  position: relative;
+}
+.typeahead__list {
+  position: absolute;
+  z-index: 20;
+  inset: calc(100% + 4px) 0 auto;
+  max-height: 18rem;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  background: #fff;
+  border: 2px solid var(--holly);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+.typeahead__option {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.typeahead__option[aria-selected='true'] {
+  background: var(--holly-light);
+  font-weight: 700;
+}
+.typeahead__hint {
+  color: var(--muted);
+  font-weight: 400;
+  white-space: nowrap;
+}
+.typeahead__note {
+  margin: 6px 0 0;
+  font-size: 0.85rem;
+}
+
+/* Recording a round live (record.html) */
+.step-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.step-tabs button {
+  width: auto;
+}
+.record-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  align-items: start;
+  gap: 14px;
+}
+.record-form > button {
+  align-self: end;
+  min-height: 46px;
+}
+.record-form input {
+  font-size: 1.05rem;
+}
+.reveal-card h3 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+.reveal-card p {
+  margin: 0;
+}
+.reveal-banner p {
+  margin: 0;
+}
+.row--current td {
+  background: var(--gold-soft);
+}
+
+/* End-of-round awards */
+.award-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+}
+.award {
+  padding: 14px 16px;
+  background: var(--gold-soft);
+  border-radius: var(--radius-sm);
+}
+.award p {
+  margin: 0;
+}
+.award__title {
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--evergreen);
+}
+.award__name {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 800;
+}

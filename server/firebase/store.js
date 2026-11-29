@@ -11,7 +11,7 @@ import { HttpError } from '../http.js';
  *   memberships/{familyId}_{uid}     { familyId, uid, status: 'pending'|'member', familyRole: 'member'|'manager', createdAt,
  *                                      kind?: 'guest', displayName? }  (guests: uid 'guest-…', no account)
  *   rounds/{id}                      { familyId, name, stage, createdAt }
- *   presents/{id}                    { roundId, familyId, giverUid, receiverUid, name, description, cloakedName, guessUid, revealedAt, createdAt }
+ *   presents/{id}                    { roundId, familyId, giverUid, receiverUid, name, description, cloakedName, guessUid, revealedAt, openedAt?, recorded?, createdAt }
  *   rateLimits/{sha256(key)}         { count, windowStart }
  *   importDismissals/{presentId}     { uid, at }  (a present brought over from Framblywish, then removed: don't bring it back)
  *   audit/{auto}                     { at, uid, action, target }
