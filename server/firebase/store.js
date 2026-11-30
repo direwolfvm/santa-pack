@@ -344,18 +344,44 @@ export function createStore(db) {
      * in one round only, and only while that round is giving. A change made
      * there is copied; a change the giver made here is left alone. A present
      * without a cloaked name (from before shapes) is given `cloakedName`.
+     *
+     * Framblywish can join gifts into one present, which comes with a new id
+     * and lists the gifts in it as `parts`. Presents already here for those
+     * gifts are folded: `keepId` takes the new id (keeping its teaser name,
+     * notes and photos), and `dropIds` are deleted, without counting as
+     * removed by the giver. Separating gifts again works the same way round.
+     *
      * @param {Round} round @param {string} giverUid
-     * @param {{ giftId: string, name: string, receiverUid: string, cloakedName: string }} gift
-     * @returns {Promise<'added' | 'updated' | 'same'>}
+     * @param {{ giftId: string, name: string, receiverUid: string, cloakedName: string, parts: string[],
+     *   keepId?: string, dropIds?: string[] }} gift
+     * @returns {Promise<{ result: 'added' | 'updated' | 'same', dropped: Present[] }>}
      */
-    async importPresent(round, giverUid, { giftId, name, receiverUid, cloakedName }) {
-      const ref = presents.doc(`fw-${giftId}`);
+    async importPresent(round, giverUid, { giftId, name, receiverUid, cloakedName, parts, keepId, dropIds = [] }) {
       return db.runTransaction(async (tx) => {
-        const [snap, dismissed, roundSnap] = await tx.getAll(ref, dismissals.doc(ref.id), rounds.doc(round.id));
-        if (dismissed.exists || roundSnap.data()?.stage !== 'giving') return 'same';
-        const present = /** @type {Present | null} */ (withId(snap));
-        const source = { name, receiverUid };
-        if (!present) {
+        const [roundSnap, dismissed, ownId, keepSnap, ...dropSnaps] = await tx.getAll(
+          rounds.doc(round.id),
+          dismissals.doc(`fw-${giftId}`),
+          presents.doc(`fw-${giftId}`),
+          presents.doc(keepId ?? `fw-${giftId}`),
+          ...dropIds.map((dropId) => presents.doc(dropId)),
+        );
+        const same = { result: /** @type {const} */ ('same'), dropped: [] };
+        if (dismissed.exists || roundSnap.data()?.stage !== 'giving') return same;
+        const found = (await tx.get(presents.where('sourceGiftId', '==', giftId).limit(1))).docs[0];
+        /** Still this giver's, in this round, and from Framblywish. @param {Present | null} p */
+        const ours = (p) => Boolean(p && p.roundId === round.id && p.giverUid === giverUid && p.sourceGiftId);
+        const existing = /** @type {Present | null} */ (found ? withId(found) : null);
+        if (existing && !ours(existing)) return same; // It went into another round.
+        const kept = existing ?? /** @type {Present | null} */ (keepId ? withId(keepSnap) : null);
+        const target = kept && ours(kept) ? kept : null;
+        const dropped = /** @type {Present[]} */ (dropSnaps.map(withId)).filter(
+          (p) => ours(p) && p.id !== target?.id && p.sourceGiftId !== giftId,
+        );
+        for (const p of dropped) tx.delete(presents.doc(p.id));
+        const source = { name, receiverUid, parts };
+        if (!target) {
+          // A free id: fw-<gift>, unless a folded present is already using it.
+          const ref = ownId.exists ? presents.doc() : presents.doc(`fw-${giftId}`);
           tx.create(ref, {
             roundId: round.id,
             familyId: round.familyId,
@@ -363,24 +389,25 @@ export function createStore(db) {
             receiverUid,
             name,
             description: '',
-            cloakedName,
+            cloakedName: dropped.find((p) => p.cloakedName)?.cloakedName ?? cloakedName,
             guessUid: null,
             revealedAt: null,
             sourceGiftId: giftId,
             source,
             createdAt: now(),
           });
-          return 'added';
+          return { result: 'added', dropped };
         }
-        if (present.roundId !== round.id || present.giverUid !== giverUid) return 'same';
         /** @type {Partial<Present>} */
         const patch = {};
-        if (present.source?.name !== name) patch.name = name;
-        if (present.source?.receiverUid !== receiverUid) patch.receiverUid = receiverUid;
-        if (!present.cloakedName) patch.cloakedName = cloakedName;
-        if (!Object.keys(patch).length) return 'same';
-        tx.update(ref, { ...patch, source });
-        return 'updated';
+        if (target.sourceGiftId !== giftId) patch.sourceGiftId = giftId;
+        if (target.source?.name !== name) patch.name = name;
+        if (target.source?.receiverUid !== receiverUid) patch.receiverUid = receiverUid;
+        if (!target.cloakedName) patch.cloakedName = cloakedName;
+        const sameParts = (target.source?.parts ?? [target.sourceGiftId]).join() === parts.join();
+        if (!Object.keys(patch).length && sameParts && !dropped.length) return same;
+        tx.update(presents.doc(target.id), { ...patch, source });
+        return { result: Object.keys(patch).length || dropped.length ? 'updated' : 'same', dropped };
       });
     },
 
@@ -426,7 +453,9 @@ export function createStore(db) {
         if (!round) throw new HttpError(404, 'That gift round no longer exists.');
         check(present, round);
         tx.delete(ref);
-        if (present.sourceGiftId) tx.set(dismissals.doc(id), { uid: present.giverUid, at: now() });
+        // Keyed by the gift, not the present: a folded present can carry another gift's id.
+        if (present.sourceGiftId)
+          tx.set(dismissals.doc(`fw-${present.sourceGiftId}`), { uid: present.giverUid, at: now() });
       });
     },
 

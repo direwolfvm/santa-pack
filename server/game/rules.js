@@ -20,8 +20,10 @@
  * @property {string | null} [openedAt] When the recorder saw it opened in person, for the order of the reveal.
  * @property {boolean} [recorded] Added by the recorder while it was opened, rather than by its giver.
  * @property {string} [sourceGiftId] The Framblywish gift this was brought over from.
- * @property {{ name: string, receiverUid: string }} [source] What Framblywish last said, to notice changes there.
+ * @property {{ name: string, receiverUid: string, parts?: string[] }} [source] What Framblywish last said, to
+ *   notice changes there. `parts` are the Framblywish gifts this present stands for (just `sourceGiftId` when absent).
  * @property {Partial<Record<PhotoKind, string>>} [photos] When each photo was added (ISO timestamp).
+ * @property {string} [createdAt] When it was added (ISO timestamp).
  *
  * @typedef {'gift' | 'wrapped' | 'unwrapped'} PhotoKind
  *   gift: the present itself, by the giver. wrapped: the wrapped present, by

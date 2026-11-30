@@ -72,6 +72,10 @@ If your family is linked to a Framblywish family, the gifts on your giving list 
 
 Until guessing starts, renaming the gift or changing who it's for in Framblywish updates it here too; a name you change here stays until you next change it there. Each gift goes into one round only. If you remove it here it won't come back, and unmarking it there doesn't remove it here. Nobody else can see it before they should.
 
+They come over each time you open the round. To fetch them without reloading, press **Update from Framblywish** under your gifts.
+
+**Joined gifts.** If you join gifts in Framblywish, or set someone's Santa Pack gifts to go over as one, they become a single present here. If the gifts were already here, the oldest one becomes the joined present. It keeps its shapes, notes and photos, and the others are removed. Separate them in Framblywish and they come back apart, with the first one keeping what you set up. A joined present's name is its gifts' names joined with " + ".
+
 ### 2. Guessing
 
 When everyone is ready, a manager chooses **Start guessing**. Gifts can't be changed after that, unless a manager moves the round **Back to giving**.

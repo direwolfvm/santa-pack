@@ -17,7 +17,16 @@ const answer = z.object({
       people: z.array(z.object({ id: framblyId, name: z.string(), account: z.boolean() })),
     }),
   ),
-  gifts: z.array(z.object({ id: framblyId, title: z.string(), recipientId: framblyId })),
+  // `parts`: the gifts there that this present stands for, when several are
+  // joined into one. Older replies leave it out.
+  gifts: z.array(
+    z.object({
+      id: framblyId,
+      title: z.string(),
+      recipientId: framblyId,
+      parts: z.array(framblyId).min(1).max(100).optional(),
+    }),
+  ),
 });
 
 /** The Santa Pack uid for someone Framblywish lists without an account. @param {string} id */
