@@ -32,7 +32,7 @@ import {
  * @typedef {{ uid: string, giving: number, receiving?: number, guessedRight?: number }} PersonProgress
  * @typedef {{ totals: { presents: number, guessed: number, revealed: number }, people: PersonProgress[] }} Progress
  * @typedef {{
- *   round: { id: string, familyId: string, familyName: string, name: string, stage: Stage },
+ *   round: { id: string, familyId: string, familyName: string, name: string, stage: Stage, linkedToFramblywish: boolean },
  *   me: { uid: string, isManager: boolean, isAdmin: boolean, actingAsGuest: boolean },
  *   members: Member[],
  *   presents: PresentView[],
@@ -261,7 +261,7 @@ function givingSection() {
       'label',
       { for: 'presentName' },
       'The gift',
-      h('input', { id: 'presentName', name: 'name', maxlength: 120, required: true }),
+      h('input', { id: 'presentName', name: 'name', maxlength: 300, required: true }),
     ),
     h(
       'label',
@@ -313,6 +313,7 @@ function givingSection() {
     { 'aria-labelledby': 'giving-heading' },
     h('h2', { id: 'giving-heading' }, 'Your gifts'),
     cards.length ? h('div', { class: 'present-grid' }, cards) : emptyState('You haven’t added any gifts yet.'),
+    view.round.linkedToFramblywish && !view.me.actingAsGuest ? framblywishButton() : null,
     h('div', { class: 'panel' }, h('h3', null, 'Add a gift'), form),
   );
 }
@@ -557,13 +558,31 @@ function progressSection() {
   );
 }
 
-/** Bring over gifts marked for Santa Pack in Framblywish. The round works without it. */
-async function importGifts() {
+/** Fetch gifts from Framblywish now, rather than waiting for the next visit. */
+function framblywishButton() {
+  const button = h('button', { type: 'button', class: 'secondary button--small' }, 'Update from Framblywish');
+  button.addEventListener('click', () => withBusy(button, () => importGifts({ saySo: true })));
+  return h(
+    'p',
+    { class: 'muted' },
+    'Gifts you mark for Santa Pack in Framblywish come over each time you open this round. ',
+    button,
+  );
+}
+
+/**
+ * Bring over gifts marked for Santa Pack in Framblywish. The round works without it.
+ * @param {{ saySo?: boolean }} [options] saySo: announce it even when nothing changed.
+ */
+async function importGifts({ saySo = false } = {}) {
   if (view.round.stage !== 'giving' || view.me.actingAsGuest) return;
   try {
     /** @type {{ added: number, updated: number }} */
     const { added, updated } = await api(`${roundPath}/import`, { method: 'POST', body: {} });
-    if (!added && !updated) return;
+    if (!added && !updated) {
+      if (saySo) announce('Your gifts are up to date with Framblywish.');
+      return;
+    }
     await load();
     announce(
       added

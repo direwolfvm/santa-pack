@@ -23,7 +23,7 @@ const framblyFamily = {
     { id: 'kid-1', name: 'Kiddo', account: false },
   ],
 };
-/** @param {{ id: string, title: string, recipientId: string }[]} gifts */
+/** @param {{ id: string, title: string, recipientId: string, count?: number, parts?: string[] }[]} gifts */
 const reply = (gifts) => h.framblyReplies.set(giver.token, { families: [framblyFamily], gifts });
 const scarf = { id: 'g1', title: 'Wool scarf', recipientId: 'kid-1' };
 const book = { id: 'g2', title: 'Cook book', recipientId: 'newcomer1' };
@@ -36,6 +36,8 @@ const mine = async (id = round.id) =>
 test('nothing comes over until the family is linked', async () => {
   reply([scarf]);
   assert.deepEqual((await bring()).body, { added: 0, updated: 0, same: 0 });
+  const view = (await h.as(giver).get(`/api/rounds/${round.id}`).expect(200)).body;
+  assert.equal(view.round.linkedToFramblywish, false);
 });
 
 test('linking needs a manager here who leads the family there', async () => {
@@ -49,6 +51,8 @@ test('linking needs a manager here who leads the family there', async () => {
   const view = (await h.as(giver).get(`/api/families/${family.id}`).expect(200)).body;
   assert.equal(view.framblywish.linkedTo, 'Frambly family');
   assert.equal(view.me.familyRole, 'manager');
+  // The round page offers an update button once linked.
+  assert.equal((await h.as(giver).get(`/api/rounds/${round.id}`).expect(200)).body.round.linkedToFramblywish, true);
   const kid = view.members.find((/** @type {{ displayName: string }} */ m) => m.displayName === 'Kiddo');
   assert.equal(kid.guest, true);
   assert.ok(view.members.some((/** @type {{ displayName: string }} */ m) => m.displayName === 'Newcomer'));
@@ -98,6 +102,69 @@ test('nothing changes once guessing starts', async () => {
   reply([{ ...scarf, title: 'Too late' }]);
   assert.deepEqual((await bring()).body, { added: 0, updated: 0, same: 0 });
   assert.ok((await mine()).every((p) => p.name !== 'Too late'));
+});
+
+test('gifts joined there become one present here, and come apart again', async () => {
+  const joinRound = (await newRound('Joined')).id;
+  const hat = { id: 'j1', title: 'Hat', recipientId: 'kid-1' };
+  const mitts = { id: 'j2', title: 'Mittens', recipientId: 'kid-1' };
+  const socks = { id: 'j3', title: 'Socks', recipientId: 'kid-1' };
+  reply([hat, mitts, socks]);
+  assert.equal((await bring(joinRound)).body.added, 3);
+  const before = await mine(joinRound);
+  const hatHere = before.find((p) => p.name === 'Hat');
+  assert.ok(hatHere);
+  // The giver gave the hat its own teaser here.
+  await h.as(giver).patch(`/api/presents/${hatHere.id}`, { cloakedName: 'Big hint' }).expect(200);
+
+  // Hat and Mittens are joined there: one present, under a new id.
+  const joined = { id: 'join-1', title: 'Hat + Mittens', recipientId: 'kid-1', count: 2, parts: ['j1', 'j2'] };
+  reply([joined, socks]);
+  assert.deepEqual((await bring(joinRound)).body, { added: 0, updated: 1, same: 1 });
+  let now = await mine(joinRound);
+  assert.deepEqual(now.map((p) => p.name).sort(), ['Hat + Mittens', 'Socks']);
+  const one = now.find((p) => p.name === 'Hat + Mittens');
+  assert.equal(one?.id, hatHere.id); // The hat's present carries on, teaser and all.
+  assert.equal(one?.cloakedName, 'Big hint');
+  assert.deepEqual((await bring(joinRound)).body, { added: 0, updated: 0, same: 2 });
+
+  // Socks join too.
+  reply([{ ...joined, title: 'Hat + Mittens + Socks', count: 3, parts: ['j1', 'j2', 'j3'] }]);
+  assert.deepEqual((await bring(joinRound)).body, { added: 0, updated: 1, same: 0 });
+  assert.deepEqual(
+    (await mine(joinRound)).map((p) => p.name),
+    ['Hat + Mittens + Socks'],
+  );
+
+  // Separated again: three presents, the first still the one the giver set up.
+  reply([hat, mitts, socks]);
+  assert.deepEqual((await bring(joinRound)).body, { added: 2, updated: 1, same: 0 });
+  now = await mine(joinRound);
+  assert.deepEqual(now.map((p) => p.name).sort(), ['Hat', 'Mittens', 'Socks']);
+  assert.equal(now.find((p) => p.name === 'Hat')?.cloakedName, 'Big hint');
+  assert.equal(new Set(now.map((p) => p.cloakedName)).size, 3);
+
+  // Sent as one for the person, under the id of their giving-list entry.
+  reply([{ id: 'entry-kid', title: 'Hat + Mittens + Socks', recipientId: 'kid-1', parts: ['j1', 'j2', 'j3'] }]);
+  await bring(joinRound);
+  assert.equal((await mine(joinRound)).length, 1);
+
+  // Removing the joined present here keeps it away, however it is next sent.
+  const all = (await mine(joinRound))[0];
+  await h.as(giver).delete(`/api/presents/${all.id}`).expect(204);
+  assert.equal((await bring(joinRound)).body.added, 0);
+  assert.equal((await mine(joinRound)).length, 0);
+
+  // Unmarking a gift there still leaves its present here.
+  const scarfRound = (await newRound('Unmarked')).id;
+  reply([{ id: 'u1', title: 'Gloves', recipientId: 'kid-1' }]);
+  await bring(scarfRound);
+  reply([]);
+  await bring(scarfRound);
+  assert.deepEqual(
+    (await mine(scarfRound)).map((p) => p.name),
+    ['Gloves'],
+  );
 });
 
 test('Framblywish being down is a clear error, and only members can ask', async () => {

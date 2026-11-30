@@ -30,6 +30,9 @@ const id = z
   .max(128)
   .regex(/^[^/]+$/);
 const name = z.string().trim().min(1, 'Required').max(120);
+/** Gift names run longer: Framblywish joins several gifts' titles with " + ". */
+const GIFT_NAME_MAX = 300;
+const giftName = z.string().trim().min(1, 'Required').max(GIFT_NAME_MAX);
 const longText = z.string().trim().max(2000);
 const photoKind = z.enum(PHOTO_KINDS);
 
@@ -49,12 +52,12 @@ const schemas = {
   stage: z.object({ stage: z.enum(STAGES) }),
   newPresent: z.object({
     receiverUid: id,
-    name,
+    name: giftName,
     description: longText.default(''),
     cloakedName: z.string().trim().max(120).default(''),
   }),
   presentEdit: z
-    .object({ name, description: longText, cloakedName: z.string().trim().max(120) })
+    .object({ name: giftName, description: longText, cloakedName: z.string().trim().max(120) })
     .partial()
     .refine((value) => Object.keys(value).length > 0, 'Nothing to change.'),
   guess: z.object({ guessUid: id.nullable() }),
@@ -63,10 +66,15 @@ const schemas = {
     .partial()
     .refine((value) => Object.keys(value).length > 0, 'Nothing to change.'),
   recordOpened: z
-    .object({ receiverUid: id, presentId: id.optional(), name: name.optional(), guessUid: id.nullable().optional() })
+    .object({
+      receiverUid: id,
+      presentId: id.optional(),
+      name: giftName.optional(),
+      guessUid: id.nullable().optional(),
+    })
     .refine((value) => value.presentId || value.name, 'Choose a gift or type what it is.'),
   recordEdit: z
-    .object({ name, guessUid: id.nullable() })
+    .object({ name: giftName, guessUid: id.nullable() })
     .partial()
     .refine((value) => Object.keys(value).length > 0, 'Nothing to change.'),
   recordReveal: z.object({ giverUid: id.optional(), guessUid: id.nullable().optional() }),
@@ -324,18 +332,36 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
     const players = new Set(
       (await store.listMemberships(family.id)).filter((m) => m.status === 'member').map((m) => m.uid),
     );
-    const taken = (await store.listPresents(round.id)).map((p) => p.cloakedName);
+    const here = await store.listPresents(round.id);
+    const taken = here.map((p) => p.cloakedName);
+    // This giver's presents from Framblywish whose gift is no longer sent as
+    // itself: if it's now part of a joined present (or split back out of
+    // one), that present takes it over. If it was simply unmarked, it stays.
+    const sentIds = new Set(gifts.map((g) => g.id));
+    const reshaped = here
+      .filter((p) => p.giverUid === user.uid && p.sourceGiftId && !sentIds.has(p.sourceGiftId))
+      .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
     for (const gift of gifts) {
       const receiverUid = [gift.recipientId, framblyGuestUid(gift.recipientId)].find((uid) => players.has(uid));
-      const giftName = gift.title.trim().slice(0, 120);
+      const giftName = gift.title.trim().slice(0, GIFT_NAME_MAX);
       if (!receiverUid || receiverUid === user.uid || !giftName) continue;
+      const parts = gift.parts ?? [gift.id];
+      const folded = reshaped.filter((p) =>
+        (p.source?.parts ?? [p.sourceGiftId ?? '']).some((id) => parts.includes(id)),
+      );
+      for (const p of folded) reshaped.splice(reshaped.indexOf(p), 1);
+      const exact = here.some((p) => p.sourceGiftId === gift.id);
       const cloakedName = freshShapeName(taken);
-      const result = await store.importPresent(round, user.uid, {
+      const { result, dropped } = await store.importPresent(round, user.uid, {
         giftId: gift.id,
         name: giftName,
         receiverUid,
         cloakedName,
+        parts,
+        keepId: exact ? undefined : folded[0]?.id,
+        dropIds: (exact ? folded : folded.slice(1)).map((p) => p.id),
       });
+      for (const p of dropped) await photos.removeAll(photoPrefix(p, { id: p.roundId }, p));
       if (result !== 'same') taken.push(cloakedName);
       counts[result] += 1;
     }
@@ -356,7 +382,14 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
     const [presents, memberships] = await Promise.all([store.listPresents(round.id), store.listMemberships(family.id)]);
     const members = (await describeMembers(memberships)).filter((m) => m.status === 'member');
     res.json({
-      round: { id: round.id, familyId: family.id, familyName: family.name, name: round.name, stage: round.stage },
+      round: {
+        id: round.id,
+        familyId: family.id,
+        familyName: family.name,
+        name: round.name,
+        stage: round.stage,
+        linkedToFramblywish: Boolean(framblywish && family.framblywish),
+      },
       me: { uid: viewer.uid, isManager, isAdmin: viewer.isAdmin, actingAsGuest: viewer.guest },
       members,
       presents: presents.map((p) => projectPresent(p, round.stage, viewer)).filter(Boolean),
