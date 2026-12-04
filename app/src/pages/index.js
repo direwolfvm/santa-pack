@@ -23,7 +23,15 @@ try {
       h(
         'div',
         { class: 'family-card__meta' },
-        h('span', null, family.familyRole === 'manager' ? 'You manage this family' : 'Member'),
+        h(
+          'span',
+          null,
+          family.sample
+            ? 'An example just for you, to try things out'
+            : family.familyRole === 'manager'
+              ? 'You manage this family'
+              : 'Member',
+        ),
       ),
       h(
         'div',

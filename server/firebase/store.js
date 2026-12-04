@@ -6,8 +6,8 @@ import { HttpError } from '../http.js';
  * all client access); only this server does, after checking permissions.
  *
  * Collections:
- *   users/{uid}                      { email, displayName, role: 'user'|'admin', disabled, createdAt }
- *   families/{id}                    { name, joinCode, createdAt }
+ *   users/{uid}                      { email, displayName, role: 'user'|'admin', disabled, createdAt, sampleAt? }
+ *   families/{id}                    { name, joinCode, createdAt, sample? }  (sample: someone's own example family)
  *   memberships/{familyId}_{uid}     { familyId, uid, status: 'pending'|'member', familyRole: 'member'|'manager', createdAt,
  *                                      kind?: 'guest', displayName? }  (guests: uid 'guest-…', no account)
  *   rounds/{id}                      { familyId, name, stage, createdAt }
@@ -21,7 +21,8 @@ import { HttpError } from '../http.js';
  * @typedef {import('../game/rules.js').Present} Present
  * @typedef {import('../game/rules.js').Stage} Stage
  * @typedef {{ uid: string, email: string, displayName: string, role: 'user' | 'admin', disabled: boolean, createdAt: string }} User
- * @typedef {{ id: string, name: string, joinCode: string, createdAt: string, framblywish?: { id: string, name: string } }} Family
+ * @typedef {{ id: string, name: string, joinCode: string, createdAt: string, framblywish?: { id: string, name: string }, sample?: boolean }} Family
+ *   `sample`: an example family made for one person (server/sample/). Nobody can join it.
  * @typedef {{ familyId: string, uid: string, status: 'pending' | 'member', familyRole: 'member' | 'manager', createdAt: string, kind?: 'guest', displayName?: string }} Membership
  *   Guests (kind 'guest') are players without an account; their uid is 'guest-…' and managers play for them.
  * @typedef {{ id: string, familyId: string, name: string, stage: Stage, createdAt: string }} Round
@@ -108,6 +109,21 @@ export function createStore(db) {
       });
     },
 
+    /**
+     * Mark that `uid` has been given their example family. True only the
+     * first time, so it is made once even if they delete it.
+     * @param {string} uid @returns {Promise<boolean>}
+     */
+    async claimSample(uid) {
+      const ref = users.doc(uid);
+      return db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists || snap.data()?.sampleAt) return false;
+        tx.update(ref, { sampleAt: now() });
+        return true;
+      });
+    },
+
     /** @param {string} uid @param {Partial<Pick<User, 'displayName' | 'role' | 'disabled'>>} patch */
     async updateUser(uid, patch) {
       await users.doc(uid).update(patch);
@@ -130,10 +146,10 @@ export function createStore(db) {
 
     // ---- families and memberships ----
 
-    /** @param {string} name @returns {Promise<Family>} */
-    async createFamily(name) {
+    /** @param {string} name @param {{ sample?: boolean }} [extra] @returns {Promise<Family>} */
+    async createFamily(name, extra = {}) {
       const ref = families.doc();
-      const family = { name, joinCode: newJoinCode(), createdAt: now() };
+      const family = { name, joinCode: newJoinCode(), createdAt: now(), ...(extra.sample ? { sample: true } : {}) };
       await ref.create(family);
       return { id: ref.id, ...family };
     },
@@ -286,10 +302,10 @@ export function createStore(db) {
 
     // ---- rounds ----
 
-    /** @param {string} familyId @param {string} name @returns {Promise<Round>} */
-    async createRound(familyId, name) {
+    /** @param {string} familyId @param {string} name @param {Stage} [stage] @returns {Promise<Round>} */
+    async createRound(familyId, name, stage = 'giving') {
       const ref = rounds.doc();
-      const round = { familyId, name, stage: /** @type {Stage} */ ('giving'), createdAt: now() };
+      const round = { familyId, name, stage, createdAt: now() };
       await ref.create(round);
       return { id: ref.id, ...round };
     },
