@@ -66,7 +66,7 @@ async function confirm(page, label) {
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
 
-test('@mobile sign up, confirm email, and land on an empty family list', async ({ page }) => {
+test('@mobile sign up, confirm email, and land on their example family', async ({ page }) => {
   // Any script error or CSP violation (they log as console errors) fails the test.
   /** @type {string[]} */
   const problems = [];
@@ -94,7 +94,8 @@ test('@mobile sign up, confirm email, and land on an empty family list', async (
   await page.getByRole('button', { name: 'I’ve confirmed my email' }).click();
 
   await expect(page.getByRole('heading', { name: 'Your families' })).toBeVisible();
-  await expect(page.getByText('Your list is still blank')).toBeVisible();
+  // Their only family is their own example one.
+  await expect(page.getByRole('heading', { name: 'The Example Family' })).toBeVisible();
   await expect(page.getByText('Welcome back, Newcomer!')).toBeVisible();
   expect(problems).toEqual([]);
 });
@@ -162,7 +163,7 @@ test('a whole gift round, with the gift kept secret until the reveal', async ({ 
 
   // Kate starts a round.
   await pages.kate.reload();
-  await pages.kate.getByRole('link', { name: 'Open family' }).click();
+  await pages.kate.locator('.family-card', { hasText: FAMILY }).getByRole('link', { name: 'Open family' }).click();
   await pages.kate.locator('#roundName').fill('Christmas Eve');
   await pages.kate.getByRole('button', { name: 'Start round' }).click();
   await expect(pages.kate.getByRole('heading', { name: 'Christmas Eve', level: 1 })).toBeVisible();

@@ -24,6 +24,7 @@
  *   notice changes there. `parts` are the Framblywish gifts this present stands for (just `sourceGiftId` when absent).
  * @property {Partial<Record<PhotoKind, string>>} [photos] When each photo was added (ISO timestamp).
  * @property {string} [createdAt] When it was added (ISO timestamp).
+ * @property {boolean} [sample] Part of someone's example family (server/sample/).
  *
  * @typedef {'gift' | 'wrapped' | 'unwrapped'} PhotoKind
  *   gift: the present itself, by the giver. wrapped: the wrapped present, by

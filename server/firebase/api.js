@@ -12,6 +12,7 @@ import {
   roundReport,
   STAGES,
 } from '../game/rules.js';
+import { buildSampleFamily } from '../sample/build.js';
 import { framblyGuestUid } from './framblywish.js';
 import { photoPrefix, sniffImage } from './photos.js';
 import { freshShapeName } from '../game/shapes.js';
@@ -97,11 +98,12 @@ const viewerOf = (res) => {
  *   store: Store,
  *   photos: import('./photos.js').PhotoStore,
  *   framblywish?: import('./framblywish.js').Framblywish,
+ *   sampleFamily?: boolean,
  *   requireUser: import('express').RequestHandler,
  *   requireAdmin: import('express').RequestHandler,
  * }} deps
  */
-export function createApi({ store, photos, framblywish, requireUser, requireAdmin }) {
+export function createApi({ store, photos, framblywish, sampleFamily = false, requireUser, requireAdmin }) {
   const api = Router();
 
   /**
@@ -178,14 +180,27 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
 
   api.get('/me', async (_req, res) => {
     const user = currentUser(res);
+    // On the first visit, their own example family to look around and try things in.
+    if (sampleFamily && (await store.claimSample(user.uid))) {
+      try {
+        const family = await buildSampleFamily({ store, photos }, user.uid);
+        await store.audit(user.uid, 'family.sample', { familyId: family.id });
+      } catch (error) {
+        console.error('Example family failed:', /** @type {Error} */ (error)?.message);
+      }
+    }
     const memberships = await store.listMembershipsForUser(user.uid);
     const families = await Promise.all(
-      memberships.map(async (m) => ({
-        id: m.familyId,
-        name: (await store.getFamily(m.familyId))?.name ?? '',
-        status: m.status,
-        familyRole: m.familyRole,
-      })),
+      memberships.map(async (m) => {
+        const family = await store.getFamily(m.familyId);
+        return {
+          id: m.familyId,
+          name: family?.name ?? '',
+          status: m.status,
+          familyRole: m.familyRole,
+          sample: Boolean(family?.sample),
+        };
+      }),
     );
     res.json({
       user: { uid: user.uid, email: user.email, displayName: user.displayName, role: user.role },
@@ -206,7 +221,7 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
     await store.consumeRateLimit(`join:${user.uid}`, 10, 60 * 60_000);
     const { code } = schemas.joinCode.parse(req.body);
     const family = await store.findFamilyByCode(code);
-    if (!family) throw new HttpError(404, 'No family has that join code.');
+    if (!family || family.sample) throw new HttpError(404, 'No family has that join code.');
     const membership = await store.requestMembership(family.id, user.uid);
     res.status(201).json({ family: { id: family.id, name: family.name }, status: membership.status });
   });
@@ -216,8 +231,13 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
     const [all, rounds] = await Promise.all([store.listMemberships(family.id), store.listRounds(family.id)]);
     const people = await describeMembers(all);
     res.json({
-      family: { id: family.id, name: family.name, ...(isManager ? { joinCode: family.joinCode } : {}) },
-      framblywish: { available: Boolean(framblywish), linkedTo: family.framblywish?.name ?? null },
+      family: {
+        id: family.id,
+        name: family.name,
+        sample: Boolean(family.sample),
+        ...(isManager && !family.sample ? { joinCode: family.joinCode } : {}),
+      },
+      framblywish: { available: Boolean(framblywish) && !family.sample, linkedTo: family.framblywish?.name ?? null },
       me: { isManager, familyRole: membership?.familyRole ?? null },
       members: people.filter((p) => p.status === 'member'),
       pending: isManager ? people.filter((p) => p.status === 'pending') : [],
@@ -286,6 +306,13 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
     if (!(await store.getMembership(familyId, uid))) throw new HttpError(404, 'That person is not in this family.');
     await store.deleteMembership(familyId, uid);
     await store.audit(user.uid, 'member.remove', { familyId, uid });
+    // An example family is only for the person it was made for: when they go, it goes.
+    const family = await store.getFamily(familyId);
+    if (family?.sample && (await store.listMemberships(familyId)).every((m) => m.kind === 'guest')) {
+      await store.deleteFamily(familyId);
+      await photos.removeAll(photoPrefix({ familyId }));
+      await store.audit(user.uid, 'family.delete', { familyId });
+    }
     res.status(204).end();
   });
 
@@ -307,6 +334,7 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
   // Link (or refresh). Needs to manage this family and lead that one.
   api.post('/families/:familyId/framblywish', async (req, res) => {
     const { family } = await familyAccess(param(req, 'familyId'), currentUser(res), { manager: true });
+    if (family.sample) throw new HttpError(400, 'The example family can’t be linked to Framblywish.');
     const { framblywishFamilyId } = schemas.linkFamily.parse(req.body);
     const source = (await askFramblywish(req)).families.find((f) => f.id === framblywishFamilyId);
     if (!source) throw new HttpError(403, 'Only someone who leads that Framblywish family can link it.');
@@ -814,8 +842,9 @@ export function createApi({ store, photos, framblywish, requireUser, requireAdmi
     res.json({ uid, ...patch });
   });
 
+  // Everyone's example families are left out: they are private copies of the same thing.
   api.get('/admin/families', requireAdmin, async (_req, res) => {
-    const families = await store.listFamilies();
+    const families = (await store.listFamilies()).filter((f) => !f.sample);
     res.json(
       await Promise.all(
         families.map(async (f) => {

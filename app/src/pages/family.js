@@ -8,7 +8,7 @@ import { announce, confirmDialog, emptyState, onSubmit, stageBadge, table, withB
  * @typedef {{ uid: string, displayName: string, familyRole: 'member' | 'manager', guest?: boolean }} Member
  * @typedef {{ id: string, name: string, stage: 'giving' | 'guessing' | 'complete' }} Round
  * @typedef {{
- *   family: { id: string, name: string, joinCode?: string },
+ *   family: { id: string, name: string, joinCode?: string, sample: boolean },
  *   framblywish: { available: boolean, linkedTo: string | null },
  *   me: { isManager: boolean },
  *   members: Member[],
@@ -154,6 +154,25 @@ async function load() {
   );
 
   const sections = [
+    view.family.sample
+      ? h(
+          'section',
+          { class: 'panel status', 'aria-labelledby': 'sample-heading' },
+          h('h2', { id: 'sample-heading' }, 'An example, just for you'),
+          h(
+            'p',
+            null,
+            'Nobody else can see this family. The other players are made up, and as its manager you can play for them. ',
+            'Its three rounds show each stage: Christmas 2026 is still giving, Thanksgiving 2026 is guessing ',
+            '(two gifts are waiting for your guess), and Christmas 2025 is complete, with its report.',
+          ),
+          h(
+            'p',
+            { class: 'muted' },
+            'Try anything here. When you’re done, delete it at the bottom of the page. To start a real family, ask a family manager for a join code.',
+          ),
+        )
+      : null,
     h(
       'section',
       { 'aria-labelledby': 'rounds-heading' },
@@ -233,24 +252,30 @@ async function load() {
         'section',
         { class: 'panel', 'aria-labelledby': 'manage-heading' },
         h('h2', { id: 'manage-heading' }, 'Elf desk'),
-        h(
-          'p',
-          null,
-          'Share this join code with your family: ',
-          h('span', { class: 'join-code' }, view.family.joinCode ?? ''),
-        ),
-        h(
-          'div',
-          null,
-          actionButton('New join code', () => api(`${base}/join-code`, { method: 'POST' }), {
-            secondary: true,
-            confirm: 'Make a new join code? The old one will stop working.',
-          }),
-        ),
-        h('h3', null, 'Waiting to join'),
-        pendingRows.length
-          ? table(['Name', 'Actions'], pendingRows, 'Join requests')
-          : emptyState('Nobody is waiting.'),
+        view.family.joinCode
+          ? h(
+              'p',
+              null,
+              'Share this join code with your family: ',
+              h('span', { class: 'join-code' }, view.family.joinCode),
+            )
+          : null,
+        view.family.joinCode
+          ? h(
+              'div',
+              null,
+              actionButton('New join code', () => api(`${base}/join-code`, { method: 'POST' }), {
+                secondary: true,
+                confirm: 'Make a new join code? The old one will stop working.',
+              }),
+            )
+          : null,
+        view.family.sample ? null : h('h3', null, 'Waiting to join'),
+        view.family.sample
+          ? null
+          : pendingRows.length
+            ? table(['Name', 'Actions'], pendingRows, 'Join requests')
+            : emptyState('Nobody is waiting.'),
         h('h3', null, 'Add someone without an account'),
         h(
           'p',
@@ -265,12 +290,18 @@ async function load() {
     );
   }
 
-  const leave = h('button', { type: 'button', class: 'secondary' }, 'Leave this family');
+  const { sample } = view.family;
+  const leave = h(
+    'button',
+    { type: 'button', class: 'secondary' },
+    sample ? 'Delete this example' : 'Leave this family',
+  );
   leave.addEventListener('click', () =>
     withBusy(leave, async () => {
-      if (!(await confirmDialog(`Leave ${view.family.name}?`, { confirmLabel: 'Leave', danger: true }))) return;
+      const question = sample ? 'Delete the example family? It can’t be brought back.' : `Leave ${view.family.name}?`;
+      if (!(await confirmDialog(question, { confirmLabel: sample ? 'Delete' : 'Leave', danger: true }))) return;
       await api(`${base}/members/${encodeURIComponent(myUid)}`, { method: 'DELETE' });
-      announce('You left the family.');
+      announce(sample ? 'The example family is gone.' : 'You left the family.');
       window.location.assign('/');
     }),
   );

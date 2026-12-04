@@ -26,7 +26,8 @@ if (
 }
 
 /** Start an app wired to a fresh tenant, so test files don't share users. */
-export async function startHarness() {
+/** @param {{ sampleFamily?: boolean }} [options] */
+export async function startHarness({ sampleFamily = false } = {}) {
   const bootstrap = initializeApp({ projectId: PROJECT_ID }, `bootstrap-${randomUUID()}`);
   const tenant = await getAuth(bootstrap)
     .tenantManager()
@@ -63,6 +64,7 @@ export async function startHarness() {
     mail,
     photos: createPhotoStore(bucket),
     framblywish: createFramblywish({ baseUrl: 'https://wish.test', fetchImpl: frambly }),
+    sampleFamily,
     store,
     auth,
     webConfig: { apiKey: 'fake', authDomain: 'localhost', projectId: PROJECT_ID, tenantId: tenant.tenantId },

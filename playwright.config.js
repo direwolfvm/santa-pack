@@ -37,6 +37,7 @@ export default defineConfig({
       FIREBASE_AUTH_DOMAIN: 'localhost',
       PHOTOS_BUCKET: 'demo-santa-pack-photos',
       APP_BASE_URL: `http://127.0.0.1:${PORT}`,
+      SAMPLE_FAMILY: 'on',
     },
   },
 });

@@ -26,6 +26,7 @@ const app = createFirebaseApp({
   store: createStore(db),
   photos: createPhotoStore(bucket),
   framblywish: config.framblywishUrl ? createFramblywish({ baseUrl: config.framblywishUrl }) : undefined,
+  sampleFamily: config.sampleFamily,
   auth,
   webConfig: config.webConfig,
   allowedOrigins: config.allowedOrigins,

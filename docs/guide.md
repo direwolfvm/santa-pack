@@ -35,6 +35,18 @@ A family can have more than one manager. Managers belong to one family; being a 
 
 Forgot your password? On the sign-in page, open **Forgot your password?** and enter your email. The link in the email works once and expires after an hour. You can also send yourself a reset link from **your profile** (your name, top right).
 
+### Your example family
+
+The first time you sign in, you'll find **The Example Family** on your families page. It's made just for you: nobody else can see it, and the other players (Grandma Rose, Uncle Ned, Aunt Bea, Cousin Max and Lily) are made up. You're its manager, so you can play for any of them.
+
+It has one round at each stage, so you can see how a whole round goes:
+
+- **Christmas 2026** is still giving. You've wrapped a dinosaur kit for Cousin Max; add another gift or change it.
+- **Thanksgiving 2026** is guessing. Two gifts are waiting for your guess, with only their shapes and wrapped photos to go on.
+- **Christmas 2025** is complete: every gift unwrapped, who guessed right, and the awards.
+
+Try anything there. When you're done, choose **Delete this example** at the bottom of its page. It doesn't come back, and deleting it doesn't touch your real families. Nobody can join an example family, and it can't be linked to Framblywish.
+
 ### Join a family
 
 There are two ways in:

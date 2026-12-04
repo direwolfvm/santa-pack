@@ -11,6 +11,8 @@ const env = z.object({
   // Optional: the Framblywish site whose families and gifts can be brought over.
   FRAMBLYWISH_URL: z.url().optional(),
   APP_BASE_URL: z.url(),
+  // 'on': give each person their own example family on their first visit (server/sample/).
+  SAMPLE_FAMILY: z.enum(['on', 'off']).default('off'),
   // Comma-separated extra origins allowed to send writes (for example the run.app URL).
   APP_ADDITIONAL_ORIGINS: z.string().default(''),
   // Sign-in emails through Mailgun (server/firebase/signin-mail.js). All three
@@ -43,6 +45,7 @@ export function loadConfig(vars) {
     tenantId: c.FIREBASE_TENANT_ID,
     photosBucket: c.PHOTOS_BUCKET,
     framblywishUrl: c.FRAMBLYWISH_URL ? new URL(c.FRAMBLYWISH_URL).origin : null,
+    sampleFamily: c.SAMPLE_FAMILY === 'on',
     webConfig: {
       apiKey: c.FIREBASE_API_KEY,
       authDomain: c.FIREBASE_AUTH_DOMAIN,
