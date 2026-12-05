@@ -49,6 +49,7 @@ CI (`.github/workflows/ci.yml`) runs all of the above plus `npm audit`, dependen
 - **Config:** public values in `deploy-env.yaml`. The server reaches Firestore and Firebase Auth through its service account. The one secret is `SANTA_PACK_MAILGUN_API_KEY` (below).
 - **Firestore rules:** run `node scripts/deploy-rules.mjs --apply` after changing `firebase/firestore.rules`.
 - **First admin:** run `node --env-file=.env scripts/seed-admin.mjs <email>`.
+- **Re-sync someone's gifts from scratch:** `node --env-file=.env scripts/clear-gifts.mjs <email>` lists their rounds; add a round id to see what would go, then `--apply` to delete their packages in that giving round and forget the Framblywish gifts they removed.
 - **Health:** `GET /api/health`.
 
 ### Shared login and Framblywish
