@@ -17,6 +17,7 @@ const SECRET = 'Talkboy recorder';
 /** @type {string} */ let joinCode;
 /** @type {string} */ let roundId;
 /** @type {string} */ let presentId;
+/** @type {string} */ let giftId;
 
 /** @param {{ uid: string, token: string }} user */
 const presentsSeenBy = async (user) => (await h.as(user).get(`/api/rounds/${roundId}`).expect(200)).body.presents;
@@ -85,6 +86,7 @@ test('giving: only the giver (and site admin) can see the present', async () => 
     })
     .expect(201);
   presentId = created.body.id;
+  giftId = created.body.gifts[0].id;
 
   assert.equal((await presentsSeenBy(giver))[0].name, SECRET);
   assert.equal((await presentsSeenBy(admin))[0].name, SECRET);
@@ -111,10 +113,31 @@ test('a gift without a cloaked name gets three shapes, and clearing it gets new 
 });
 
 test('giving: guesses and reveals are refused, edits are allowed', async () => {
+  const gift = `/api/presents/${presentId}/gifts/${giftId}`;
   await h.as(receiver).put(`/api/presents/${presentId}/guess`, { guessUid: giver.uid }).expect(403);
   await h.as(receiver).post(`/api/presents/${presentId}/reveal`).expect(403);
-  await h.as(receiver).patch(`/api/presents/${presentId}`, { name: 'Coal' }).expect(403);
-  await h.as(giver).patch(`/api/presents/${presentId}`, { description: 'For very important field work' }).expect(200);
+  await h.as(receiver).patch(gift, { name: 'Coal' }).expect(403);
+  await h.as(receiver).patch(`/api/presents/${presentId}`, { cloakedName: 'Coal' }).expect(403);
+  await h.as(giver).patch(gift, { description: 'For very important field work' }).expect(200);
+  await h.as(giver).patch(`/api/presents/${presentId}/gifts/not-a-gift`, { name: 'x' }).expect(404);
+});
+
+test('giving: a second gift for the same person goes in the same package', async () => {
+  const added = await h
+    .as(giver)
+    .post(`/api/rounds/${roundId}/presents`, { receiverUid: receiver.uid, name: 'Batteries', cloakedName: 'Ignored' })
+    .expect(200);
+  assert.equal(added.body.id, presentId);
+  assert.equal(added.body.cloakedName, 'Operation Mistletoe');
+  assert.deepEqual(
+    added.body.gifts.map((/** @type {{ name: string }} */ g) => g.name),
+    [SECRET, 'Batteries'],
+  );
+  assert.equal((await presentsSeenBy(giver)).length, 1);
+  const batteries = added.body.gifts[1].id;
+  await h.as(receiver).delete(`/api/presents/${presentId}/gifts/${batteries}`).expect(403);
+  const after = await h.as(giver).delete(`/api/presents/${presentId}/gifts/${batteries}`).expect(200);
+  assert.equal(after.body.name, SECRET);
 });
 
 test('stages only move one step', async () => {
@@ -138,7 +161,9 @@ test('guessing: the receiver gets the cloaked name and nothing secret', async ()
 });
 
 test('guessing: the giver can no longer edit or delete', async () => {
-  await h.as(giver).patch(`/api/presents/${presentId}`, { name: 'Changed' }).expect(403);
+  await h.as(giver).patch(`/api/presents/${presentId}/gifts/${giftId}`, { name: 'Changed' }).expect(403);
+  await h.as(giver).patch(`/api/presents/${presentId}`, { cloakedName: 'Changed' }).expect(403);
+  await h.as(giver).delete(`/api/presents/${presentId}/gifts/${giftId}`).expect(403);
   await h.as(giver).delete(`/api/presents/${presentId}`).expect(403);
 });
 
@@ -150,6 +175,7 @@ test('guessing: the receiver guesses, then reveals', async () => {
   const guessed = await h.as(receiver).put(`/api/presents/${presentId}/guess`, { guessUid: manager.uid }).expect(200);
   assert.equal(guessed.body.guessUid, manager.uid);
   assert.equal(guessed.body.name, undefined);
+  assert.equal(guessed.body.gifts, undefined);
 
   const revealed = await h.as(receiver).post(`/api/presents/${presentId}/reveal`).expect(200);
   assert.equal(revealed.body.name, SECRET);

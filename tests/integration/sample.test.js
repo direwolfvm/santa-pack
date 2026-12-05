@@ -59,10 +59,16 @@ test('each round is set up at its stage, with gift secrecy as usual', async () =
   assert.ok(complete.report.bestGuessers.length > 0);
 
   const giving = (await h.as(me).get(`/api/rounds/${rounds.giving.id}`).expect(200)).body;
+  // One package for Cousin Max, with two gifts in it; the first has a photo.
+  const [box, ...others] = giving.presents;
+  assert.deepEqual(others, []);
   assert.deepEqual(
-    giving.presents.map((/** @type {{ name: string }} */ p) => p.name),
-    ['Dinosaur dig kit'],
+    box.gifts.map((/** @type {{ name: string }} */ g) => g.name),
+    ['Dinosaur dig kit', 'Glow-in-the-dark dinosaur stickers'],
   );
+  assert.ok(box.gifts[0].photo);
+  const giftPhoto = await h.as(me).get(`/api/presents/${box.id}/gifts/${box.gifts[0].id}/photo`).expect(200);
+  assert.equal(giftPhoto.type, 'image/jpeg');
 });
 
 test('site admins don’t see everyone’s example families', async () => {

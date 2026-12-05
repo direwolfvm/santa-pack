@@ -19,8 +19,7 @@ const present = {
   familyId: 'f1',
   giverUid: 'giver',
   receiverUid: 'receiver',
-  name: 'Wool scarf',
-  description: 'Forest green',
+  gifts: [{ id: 'g1', name: 'Wool scarf', description: 'Forest green', photo: null }],
   cloakedName: 'A long winter nap',
   guessUid: null,
   revealedAt: null,
@@ -33,7 +32,7 @@ const viewers = {
   admin: { uid: 'admin', isAdmin: true },
 };
 
-const SECRET_FIELDS = ['name', 'description', 'giverUid'];
+const SECRET_FIELDS = ['name', 'gifts', 'giverUid'];
 
 /** @param {ReturnType<typeof projectPresent>} view */
 function kind(view) {
@@ -61,6 +60,22 @@ test('who sees what, by stage', () => {
   }
 });
 
+test('a package lists its gifts, and its name is theirs together', () => {
+  const two = {
+    ...present,
+    gifts: [...present.gifts, { id: 'g2', name: 'Mittens', description: '', photo: null, sourceGiftId: 'fw1' }],
+  };
+  const view = /** @type {{ name: string, gifts: object[], fromFramblywish: boolean }} */ (
+    projectPresent(two, 'giving', viewers.giver)
+  );
+  assert.equal(view.name, 'Wool scarf + Mittens');
+  assert.deepEqual(view.gifts, [
+    { id: 'g1', name: 'Wool scarf', description: 'Forest green', photo: null, fromFramblywish: false },
+    { id: 'g2', name: 'Mittens', description: '', photo: null, fromFramblywish: true },
+  ]);
+  assert.equal(view.fromFramblywish, true);
+});
+
 test('a cloaked present carries no secret field at all', () => {
   const view = projectPresent({ ...present, guessUid: 'cousin' }, 'guessing', viewers.receiver);
   assert.deepEqual(view, {
@@ -77,11 +92,16 @@ test('a cloaked present carries no secret field at all', () => {
 test('before the reveal a receiver sees the wrapped photo and their own, never the gift photo', () => {
   const withPhotos = {
     ...present,
-    photos: { gift: '2026-12-01T00:00:00Z', wrapped: '2026-12-02T00:00:00Z', unwrapped: '2026-12-24T00:00:00Z' },
+    gifts: [{ ...present.gifts[0], photo: { at: '2026-12-01T00:00:00Z', path: 'somewhere' } }],
+    photos: { wrapped: '2026-12-02T00:00:00Z', unwrapped: '2026-12-24T00:00:00Z' },
   };
   /** @param {import('../../server/game/rules.js').Stage} stage @param {keyof typeof viewers} who @param {object} [extra] */
-  const listed = (stage, who, extra = {}) =>
-    Object.keys(projectPresent({ ...withPhotos, ...extra }, stage, viewers[who])?.photos ?? {}).sort();
+  const listed = (stage, who, extra = {}) => {
+    const view = /** @type {{ photos?: object, gifts?: { photo: string | null }[] } | null} */ (
+      projectPresent({ ...withPhotos, ...extra }, stage, viewers[who])
+    );
+    return [...(view?.gifts?.some((g) => g.photo) ? ['gift'] : []), ...Object.keys(view?.photos ?? {})].sort();
+  };
   assert.deepEqual(listed('guessing', 'receiver'), ['unwrapped', 'wrapped']);
   assert.deepEqual(listed('guessing', 'receiver', { revealedAt: '2026-12-25T00:00:00Z' }), [
     'gift',
@@ -209,8 +229,8 @@ test('a recording manager sees a gift’s name only once it is opened', () => {
   const unopened = projectForRecorder(present, manager);
   assert.equal('name' in unopened, false);
   assert.equal(unopened.cloakedName, present.cloakedName);
-  assert.equal(projectForRecorder({ ...present, openedAt: '2026-12-25T10:00:00Z' }, manager).name, present.name);
-  assert.equal(projectForRecorder(present, viewers.admin).name, present.name);
+  assert.equal(projectForRecorder({ ...present, openedAt: '2026-12-25T10:00:00Z' }, manager).name, 'Wool scarf');
+  assert.equal(projectForRecorder(present, viewers.admin).name, 'Wool scarf');
 });
 
 test('a guess is neither right nor wrong while the giver is unknown', () => {

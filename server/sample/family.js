@@ -11,9 +11,12 @@
  * @typedef {import('../game/rules.js').PhotoKind} PhotoKind
  * @typedef {{
  *   from: PlayerKey, to: PlayerKey, name: string, description?: string,
+ *   extras?: { name: string, description?: string }[],
  *   guess?: PlayerKey, revealed?: boolean,
  *   photos?: Partial<Record<PhotoKind, string>>,
  * }} SampleGift
+ *   One wrapped package: the gift named, plus any `extras` in the same package.
+ *   `photos.gift` is the named gift's photo; `photos.wrapped` the package's.
  * @typedef {{ name: string, stage: import('../game/rules.js').Stage, gifts: SampleGift[] }} SampleRound
  */
 
@@ -73,6 +76,7 @@ export const SAMPLE_ROUNDS = [
         to: 'you',
         name: 'Hot sauce sampler',
         description: 'Five sauces, mild to “why did I do this”.',
+        extras: [{ name: 'Tortilla chips', description: 'For testing the sauces.' }],
         guess: 'ned',
         revealed: true,
         photos: { gift: 'hot-sauce' },
@@ -137,6 +141,7 @@ export const SAMPLE_ROUNDS = [
         to: 'max',
         name: 'Dinosaur dig kit',
         description: 'Comes with a brush and a chisel.',
+        extras: [{ name: 'Glow-in-the-dark dinosaur stickers' }],
         photos: { gift: 'dinosaur-kit' },
       },
       { from: 'rose', to: 'you', name: 'Scarf' },

@@ -12,24 +12,35 @@
  * @property {string} familyId
  * @property {string | null} giverUid Null for a present recorded live whose giver isn't known yet.
  * @property {string} receiverUid
- * @property {string} name
- * @property {string} description
+ * @property {Gift[]} gifts What is inside the package: usually one gift, sometimes a few.
  * @property {string} cloakedName
  * @property {string | null} guessUid
  * @property {string | null} revealedAt ISO timestamp, set once by the receiver (or the recorder).
  * @property {string | null} [openedAt] When the recorder saw it opened in person, for the order of the reveal.
  * @property {boolean} [recorded] Added by the recorder while it was opened, rather than by its giver.
- * @property {string} [sourceGiftId] The Framblywish gift this was brought over from.
- * @property {{ name: string, receiverUid: string, parts?: string[] }} [source] What Framblywish last said, to
- *   notice changes there. `parts` are the Framblywish gifts this present stands for (just `sourceGiftId` when absent).
- * @property {Partial<Record<PhotoKind, string>>} [photos] When each photo was added (ISO timestamp).
+ * @property {Partial<Record<PackagePhotoKind, string>>} [photos] When each photo of the package was added (ISO timestamp).
  * @property {string} [createdAt] When it was added (ISO timestamp).
  * @property {boolean} [sample] Part of someone's example family (server/sample/).
  *
+ * A present is one wrapped package from one giver to one receiver: the unit
+ * that gets a cloaked name, a guess and a reveal. The gifts inside it each
+ * have their own name, notes and photo.
+ *
+ * @typedef {object} Gift
+ * @property {string} id
+ * @property {string} name
+ * @property {string} description
+ * @property {{ at: string, path: string } | null} [photo] When the giver's photo of it was added, and where it is
+ *   stored (server only).
+ * @property {string} [sourceGiftId] The Framblywish gift this was brought over from.
+ * @property {{ name: string, receiverUid: string, parts?: string[] }} [source] What Framblywish last said, to
+ *   notice changes there. `parts` are the Framblywish gifts this one stands for (just `sourceGiftId` when absent).
+ *
  * @typedef {'gift' | 'wrapped' | 'unwrapped'} PhotoKind
- *   gift: the present itself, by the giver. wrapped: the wrapped present, by
- *   the giver, so the receiver can tell which one they're guessing about.
+ *   gift: one gift in the package, by the giver. wrapped: the wrapped package,
+ *   by the giver, so the receiver can tell which one they're guessing about.
  *   unwrapped: by the receiver once it's open, while they guess the giver.
+ * @typedef {Exclude<PhotoKind, 'gift'>} PackagePhotoKind
  *
  * @typedef {object} Viewer
  * @property {string} uid
@@ -40,15 +51,20 @@
 /** @type {readonly Stage[]} */
 export const STAGES = ['giving', 'guessing', 'complete'];
 
-/** @type {readonly PhotoKind[]} */
-export const PHOTO_KINDS = ['gift', 'wrapped', 'unwrapped'];
+/** @type {readonly PackagePhotoKind[]} */
+export const PACKAGE_PHOTO_KINDS = ['wrapped', 'unwrapped'];
+
+/** What's in a package, in a few words: its gifts' names. @param {Pick<Gift, 'name'>[]} gifts */
+export function giftSummary(gifts) {
+  return gifts.map((g) => g.name).join(' + ');
+}
 
 /**
- * The photos in a present that may be shown, keyed by kind.
- * @param {Present} present @param {readonly PhotoKind[]} kinds
+ * The package photos in a present that may be shown, keyed by kind.
+ * @param {Present} present @param {readonly PackagePhotoKind[]} kinds
  */
 function photosOf(present, kinds) {
-  /** @type {Partial<Record<PhotoKind, string>>} */
+  /** @type {Partial<Record<PackagePhotoKind, string>>} */
   const shown = {};
   for (const kind of kinds) {
     const at = present.photos?.[kind];
@@ -88,8 +104,9 @@ export function canMoveStage(from, to) {
  * - Everyone else (managers included) sees nothing until the round is complete.
  *
  * Photos follow the same rules. Before the reveal a receiver sees only the
- * wrapped photo and their own unwrapped one, never the giver's photo of the
- * gift. `photos` lists the ones this viewer may load.
+ * wrapped photo and their own unwrapped one, never the giver's photos of the
+ * gifts inside. `photos` lists the package photos this viewer may load, and
+ * each gift's `photo` says whether it has one.
  *
  * @param {Present} present
  * @param {Stage} stage
@@ -101,14 +118,20 @@ export function projectPresent(present, stage, viewer) {
     roundId: present.roundId,
     giverUid: present.giverUid,
     receiverUid: present.receiverUid,
-    name: present.name,
-    description: present.description,
+    name: giftSummary(present.gifts),
+    gifts: present.gifts.map((g) => ({
+      id: g.id,
+      name: g.name,
+      description: g.description,
+      photo: g.photo?.at ?? null,
+      fromFramblywish: Boolean(g.sourceGiftId),
+    })),
     cloakedName: present.cloakedName,
     guessUid: present.guessUid,
     revealed: Boolean(present.revealedAt),
     correct: guessedRight(present),
-    photos: photosOf(present, PHOTO_KINDS),
-    fromFramblywish: Boolean(present.sourceGiftId),
+    photos: photosOf(present, PACKAGE_PHOTO_KINDS),
+    fromFramblywish: present.gifts.some((g) => g.sourceGiftId),
   };
 
   if (viewer.isAdmin || stage === 'complete' || viewer.uid === present.giverUid) return full;
@@ -241,7 +264,7 @@ export function projectForRecorder(present, viewer) {
   return {
     id: present.id,
     receiverUid: present.receiverUid,
-    ...(opened || viewer.isAdmin ? { name: present.name } : {}),
+    ...(opened || viewer.isAdmin ? { name: giftSummary(present.gifts) } : {}),
     cloakedName: present.cloakedName,
     guessUid: present.guessUid,
     openedAt: present.openedAt ?? null,

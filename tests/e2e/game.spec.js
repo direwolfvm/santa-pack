@@ -15,6 +15,7 @@ const db = getFirestore(admin, 'santa-pack');
 const PASSWORD = 'very-merry-password';
 const RUN = randomUUID().slice(0, 6);
 const SECRET = `Talkboy recorder ${RUN}`;
+const EXTRA = `Batteries ${RUN}`;
 // Unique per run: the emulators keep data between repeated runs.
 const FAMILY = `The McCallisters ${RUN}`;
 const CLOAK = 'Operation Mistletoe';
@@ -190,6 +191,18 @@ test('a whole gift round, with the gift kept secret until the reveal', async ({ 
   await expectPhoto(pages.peter.locator('.present-card', { hasText: SECRET }), 'The gift');
   await addPhoto(pages.peter.locator('.present-card', { hasText: SECRET }), 'Wrapped');
   await expectPhoto(pages.peter.locator('.present-card', { hasText: SECRET }), 'Wrapped');
+  // A second gift for Kevin goes in the same package, under the same shapes.
+  await pages.peter
+    .locator('.present-card', { hasText: SECRET })
+    .getByRole('button', { name: 'Add another gift' })
+    .click();
+  await expect(pages.peter.locator('#receiverUid')).toHaveValue(/.+/);
+  await expect(pages.peter.getByText(`It goes in your package for Kevin, cloaked as “${CLOAK}”.`)).toBeVisible();
+  await pages.peter.locator('#presentName').fill(EXTRA);
+  await pages.peter.getByRole('button', { name: 'Add to the package' }).click();
+  await expect(pages.peter.getByRole('status')).toContainText('Added to your package for Kevin.');
+  await expect(pages.peter.locator('.present-card')).toHaveCount(1);
+  await expect(pages.peter.locator('.present-card .gift-item')).toHaveCount(2);
 
   // Kevin watches every API response from here until he unwraps the gift.
   /** @type {string[]} */
@@ -199,10 +212,10 @@ test('a whole gift round, with the gift kept secret until the reveal', async ({ 
   pages.kevin.on('response', async (response) => {
     if (!response.url().includes('/api/')) return;
     // The giver's photo of the gift is as secret as its name.
-    if (!revealed && response.url().includes('/photos/gift') && response.ok()) leaks.push(response.url());
+    if (!revealed && /\/gifts\/[^/]+\/photo/.test(response.url()) && response.ok()) leaks.push(response.url());
     const wasRevealed = revealed;
     const text = await response.text().catch(() => '');
-    if (!text.includes(SECRET)) return;
+    if (!text.includes(SECRET) && !text.includes(EXTRA)) return;
     if (wasRevealed) seenAfterReveal += 1;
     else leaks.push(response.url());
   });
@@ -240,10 +253,11 @@ test('a whole gift round, with the gift kept secret until the reveal', async ({ 
   await confirm(pages.kevin, 'Unwrap it');
   const opened = pages.kevin.locator('.present-card', { hasText: CLOAK });
   await expect(opened).toContainText(SECRET);
+  await expect(opened).toContainText(EXTRA);
   await expect(opened).toContainText('From Peter.');
   await expect(opened).toContainText('You guessed Kate.');
   // The reveal puts Peter's photo of the gift next to Kevin's own.
-  await expectPhoto(opened, 'Peter’s photo');
+  await expectPhoto(opened, SECRET);
   await expectPhoto(opened, 'Your photo');
   // Control: the same watcher does see the name once it's allowed, so the
   // empty \`leaks\` above is a real result.

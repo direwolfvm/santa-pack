@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import request from 'supertest';
 import { startHarness } from './harness.js';
 
-// Present photos: the gift and the wrapped gift (by the giver), and the
-// unwrapped gift (by the receiver). Who may see each follows the gift rules.
+// Photos: each gift in a package and the wrapped package (by the giver), and
+// the unwrapped package (by the receiver). Who may see each follows the gift
+// rules.
 const h = await startHarness();
 const admin = await h.signUp('admin', { role: 'admin' });
 const manager = await h.signUp('manager');
@@ -27,8 +28,14 @@ const gift = (
 /** A small JPEG-looking body, different per label. @param {string} label */
 const jpeg = (label) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`fake jpeg ${label}`)]);
 const PHOTOS = { gift: jpeg('gift'), wrapped: jpeg('wrapped'), unwrapped: jpeg('unwrapped') };
-/** @param {string} presentId @param {string} kind */
-const photoPath = (presentId, kind) => `/api/presents/${presentId}/photos/${kind}`;
+/**
+ * A package photo, or with 'gift' the photo of the first gift in it.
+ * @param {{ id: string, gifts: { id: string }[] }} present @param {string} kind
+ */
+const photoPath = (present, kind) =>
+  kind === 'gift'
+    ? `/api/presents/${present.id}/gifts/${present.gifts[0].id}/photo`
+    : `/api/presents/${present.id}/photos/${kind}`;
 
 /** @param {{ token: string }} user @param {string} path @param {Buffer} body @param {string} [type] */
 const upload = (user, path, body, type = 'image/jpeg') =>
@@ -37,7 +44,7 @@ const upload = (user, path, body, type = 'image/jpeg') =>
 /** @param {{ token: string }} user @param {string} kind */
 const fetchPhoto = (user, kind) =>
   request(h.app)
-    .get(photoPath(gift.id, kind))
+    .get(photoPath(gift, kind))
     .set('Authorization', `Bearer ${user.token}`)
     .buffer(true)
     .parse((res, done) => {
@@ -50,29 +57,31 @@ const fetchPhoto = (user, kind) =>
 async function listedPhotos(user) {
   const view = await h.as(user).get(`/api/rounds/${round.id}`).expect(200);
   const present = view.body.presents.find((/** @type {{ id: string }} */ p) => p.id === gift.id);
-  return present ? Object.keys(present.photos).sort() : null;
+  if (!present) return null;
+  const giftPhoto = (present.gifts ?? []).some((/** @type {{ photo: string | null }} */ g) => g.photo);
+  return [...(giftPhoto ? ['gift'] : []), ...Object.keys(present.photos)].sort();
 }
 
 test('giving: the giver adds the gift and wrapped photos; nobody else can', async () => {
-  const added = await upload(giver, photoPath(gift.id, 'gift'), PHOTOS.gift).expect(200);
-  assert.ok(added.body.photos.gift);
-  await upload(giver, photoPath(gift.id, 'wrapped'), PHOTOS.wrapped).expect(200);
+  const added = await upload(giver, photoPath(gift, 'gift'), PHOTOS.gift).expect(200);
+  assert.ok(added.body.gifts[0].photo);
+  await upload(giver, photoPath(gift, 'wrapped'), PHOTOS.wrapped).expect(200);
 
-  await upload(receiver, photoPath(gift.id, 'gift'), PHOTOS.gift).expect(403);
-  await upload(manager, photoPath(gift.id, 'wrapped'), PHOTOS.wrapped).expect(403);
-  await upload(outsider, photoPath(gift.id, 'gift'), PHOTOS.gift).expect(404);
+  await upload(receiver, photoPath(gift, 'gift'), PHOTOS.gift).expect(403);
+  await upload(manager, photoPath(gift, 'wrapped'), PHOTOS.wrapped).expect(403);
+  await upload(outsider, photoPath(gift, 'gift'), PHOTOS.gift).expect(404);
   // The unwrapped photo waits for guessing, and is the receiver's.
-  await upload(receiver, photoPath(gift.id, 'unwrapped'), PHOTOS.unwrapped).expect(403);
-  await upload(giver, photoPath(gift.id, 'unwrapped'), PHOTOS.unwrapped).expect(403);
+  await upload(receiver, photoPath(gift, 'unwrapped'), PHOTOS.unwrapped).expect(403);
+  await upload(giver, photoPath(gift, 'unwrapped'), PHOTOS.unwrapped).expect(403);
 });
 
 test('uploads must be real images of an allowed type and size', async () => {
-  await upload(giver, photoPath(gift.id, 'gift'), Buffer.from('definitely not a picture'), 'image/jpeg').expect(400);
-  await upload(giver, photoPath(gift.id, 'gift'), Buffer.from('GIF89a........'), 'image/gif').expect(415);
-  await upload(giver, photoPath(gift.id, 'selfie'), PHOTOS.gift).expect(400);
-  await upload(giver, photoPath(gift.id, 'gift'), Buffer.alloc(7 * 1024 * 1024, 0xff)).expect(413);
+  await upload(giver, photoPath(gift, 'gift'), Buffer.from('definitely not a picture'), 'image/jpeg').expect(400);
+  await upload(giver, photoPath(gift, 'gift'), Buffer.from('GIF89a........'), 'image/gif').expect(415);
+  await upload(giver, photoPath(gift, 'selfie'), PHOTOS.gift).expect(400);
+  await upload(giver, photoPath(gift, 'gift'), Buffer.alloc(7 * 1024 * 1024, 0xff)).expect(413);
   await request(h.app)
-    .put(photoPath(gift.id, 'gift'))
+    .put(photoPath(gift, 'gift'))
     .set('Authorization', `Bearer ${giver.token}`)
     .set('Origin', 'https://evil.example')
     .set('Content-Type', 'image/jpeg')
@@ -97,12 +106,12 @@ test('guessing: the receiver sees the wrapped photo but never the gift photo', a
   assert.deepEqual((await fetchPhoto(receiver, 'wrapped').expect(200)).body, PHOTOS.wrapped);
   await fetchPhoto(receiver, 'gift').expect(404);
   // The giver can't change their photos any more.
-  await upload(giver, photoPath(gift.id, 'wrapped'), PHOTOS.wrapped).expect(403);
-  await request(h.app).delete(photoPath(gift.id, 'gift')).set('Authorization', `Bearer ${giver.token}`).expect(403);
+  await upload(giver, photoPath(gift, 'wrapped'), PHOTOS.wrapped).expect(403);
+  await request(h.app).delete(photoPath(gift, 'gift')).set('Authorization', `Bearer ${giver.token}`).expect(403);
 });
 
 test('guessing: the receiver adds the unwrapped photo; the family still sees nothing', async () => {
-  await upload(receiver, photoPath(gift.id, 'unwrapped'), PHOTOS.unwrapped).expect(200);
+  await upload(receiver, photoPath(gift, 'unwrapped'), PHOTOS.unwrapped).expect(200);
   assert.deepEqual(await listedPhotos(receiver), ['unwrapped', 'wrapped']);
   assert.deepEqual((await fetchPhoto(receiver, 'unwrapped').expect(200)).body, PHOTOS.unwrapped);
   await fetchPhoto(giver, 'unwrapped').expect(200);
@@ -124,7 +133,7 @@ test('complete: the whole family sees every photo', async () => {
   await h.as(manager).patch(`/api/rounds/${round.id}`, { stage: 'complete' }).expect(200);
   for (const kind of ['gift', 'wrapped', 'unwrapped']) await fetchPhoto(bystander, kind).expect(200);
   await fetchPhoto(outsider, 'gift').expect(404);
-  await upload(receiver, photoPath(gift.id, 'unwrapped'), PHOTOS.unwrapped).expect(403);
+  await upload(receiver, photoPath(gift, 'unwrapped'), PHOTOS.unwrapped).expect(403);
 });
 
 test('removing a photo, or the present, deletes the stored file', async () => {
@@ -135,18 +144,35 @@ test('removing a photo, or the present, deletes the stored file', async () => {
       .post(`/api/rounds/${round2.id}/presents`, { receiverUid: receiver.uid, name: 'Socks' })
       .expect(201)
   ).body;
-  await upload(giver, photoPath(present.id, 'gift'), PHOTOS.gift).expect(200);
-  await upload(giver, photoPath(present.id, 'wrapped'), PHOTOS.wrapped).expect(200);
-  const stored = `families/${family.id}/rounds/${round2.id}/presents/${present.id}/`;
+  await upload(giver, photoPath(present, 'gift'), PHOTOS.gift).expect(200);
+  await upload(giver, photoPath(present, 'wrapped'), PHOTOS.wrapped).expect(200);
+  const stored = `families/${family.id}/rounds/${round2.id}/`;
   const [before] = await h.bucket.getFiles({ prefix: stored });
   assert.equal(before.length, 2);
 
   const removed = await request(h.app)
-    .delete(photoPath(present.id, 'gift'))
+    .delete(photoPath(present, 'gift'))
     .set('Authorization', `Bearer ${giver.token}`)
     .expect(200);
   assert.deepEqual(Object.keys(removed.body.photos), ['wrapped']);
+  assert.equal(removed.body.gifts[0].photo, null);
   assert.equal((await h.bucket.getFiles({ prefix: stored }))[0].length, 1);
+
+  // A second gift with a photo: removing it, then the package, removes both.
+  const second = (
+    await h
+      .as(giver)
+      .post(`/api/rounds/${round2.id}/presents`, { receiverUid: receiver.uid, name: 'Slippers' })
+      .expect(200)
+  ).body;
+  const slippers = second.gifts[1].id;
+  const slipperPhoto = `/api/presents/${present.id}/gifts/${slippers}/photo`;
+  await upload(giver, slipperPhoto, PHOTOS.gift).expect(200);
+  await upload(receiver, slipperPhoto, PHOTOS.gift).expect(403);
+  assert.equal((await h.bucket.getFiles({ prefix: stored }))[0].length, 2);
+  await upload(giver, photoPath(present, 'gift'), PHOTOS.gift).expect(200);
+  await h.as(giver).delete(`/api/presents/${present.id}/gifts/${slippers}`).expect(200);
+  assert.equal((await h.bucket.getFiles({ prefix: stored }))[0].length, 2);
 
   await h.as(giver).delete(`/api/presents/${present.id}`).expect(204);
   assert.equal((await h.bucket.getFiles({ prefix: stored }))[0].length, 0);
@@ -160,6 +186,6 @@ test('a manager adds the unwrapped photo for a guest they play for', async () =>
     await h.as(giver).post(`/api/rounds/${round3.id}/presents`, { receiverUid: guest.uid, name: 'Pipe' }).expect(201)
   ).body;
   await h.as(manager).patch(`/api/rounds/${round3.id}`, { stage: 'guessing' }).expect(200);
-  await upload(manager, photoPath(present.id, 'unwrapped'), PHOTOS.unwrapped).expect(403);
-  await upload(manager, `${photoPath(present.id, 'unwrapped')}?as=${guest.uid}`, PHOTOS.unwrapped).expect(200);
+  await upload(manager, photoPath(present, 'unwrapped'), PHOTOS.unwrapped).expect(403);
+  await upload(manager, `${photoPath(present, 'unwrapped')}?as=${guest.uid}`, PHOTOS.unwrapped).expect(200);
 });

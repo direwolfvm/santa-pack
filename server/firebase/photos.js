@@ -4,10 +4,13 @@
  * and the browser loads photos through the API with its sign-in token. The
  * bucket itself is never public.
  *
- * Objects live at families/{familyId}/rounds/{roundId}/presents/{presentId}/{kind},
- * so deleting a family, round or present can remove its photos by prefix.
+ * Package photos live at families/{familyId}/rounds/{roundId}/presents/{presentId}/{kind},
+ * and gift photos at families/{familyId}/rounds/{roundId}/gifts/{giftId} (a gift
+ * can move between packages), so deleting a family or round can remove its
+ * photos by prefix. Each gift records where its photo is (older gifts kept
+ * theirs at .../presents/{presentId}/gift).
  *
- * @typedef {import('../game/rules.js').PhotoKind} PhotoKind
+ * @typedef {import('../game/rules.js').PackagePhotoKind} PhotoKind
  */
 
 export const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
@@ -33,29 +36,61 @@ export function photoPrefix(family, round, present) {
 /** @param {import('../game/rules.js').Present} present @param {PhotoKind} kind */
 const objectPath = (present, kind) => `${photoPrefix(present, { id: present.roundId }, present)}${kind}`;
 
+/** Where a new photo of one gift goes. @param {{ familyId: string, roundId: string }} present @param {string} giftId */
+export const giftPhotoPath = (present, giftId) => `${photoPrefix(present, { id: present.roundId })}gifts/${giftId}`;
+
 /** @param {ReturnType<import('firebase-admin/storage').Storage['bucket']>} bucket */
 export function createPhotoStore(bucket) {
+  /** @param {string} path @param {Buffer} data @param {string} contentType */
+  async function saveAt(path, data, contentType) {
+    await bucket.file(path).save(data, { contentType, resumable: false });
+  }
+
+  /** @param {string} path */
+  async function readAt(path) {
+    try {
+      const [data] = await bucket.file(path).download();
+      const contentType = sniffImage(data);
+      return contentType ? { data, contentType } : null;
+    } catch (error) {
+      if (/** @type {{ code?: number }} */ (error)?.code === 404) return null;
+      throw error;
+    }
+  }
+
+  /** @param {string} path */
+  async function removeAt(path) {
+    await bucket.file(path).delete({ ignoreNotFound: true });
+  }
+
   return {
+    saveAt,
+    readAt,
+    removeAt,
+
     /** @param {import('../game/rules.js').Present} present @param {PhotoKind} kind @param {Buffer} data @param {string} contentType */
     async save(present, kind, data, contentType) {
-      await bucket.file(objectPath(present, kind)).save(data, { contentType, resumable: false });
+      await saveAt(objectPath(present, kind), data, contentType);
     },
 
     /** @param {import('../game/rules.js').Present} present @param {PhotoKind} kind */
     async read(present, kind) {
-      try {
-        const [data] = await bucket.file(objectPath(present, kind)).download();
-        const contentType = sniffImage(data);
-        return contentType ? { data, contentType } : null;
-      } catch (error) {
-        if (/** @type {{ code?: number }} */ (error)?.code === 404) return null;
-        throw error;
-      }
+      return readAt(objectPath(present, kind));
     },
 
     /** @param {import('../game/rules.js').Present} present @param {PhotoKind} kind */
     async remove(present, kind) {
-      await bucket.file(objectPath(present, kind)).delete({ ignoreNotFound: true });
+      await removeAt(objectPath(present, kind));
+    },
+
+    /** A removed package's photos, and those of the gifts that were in it. Failures are logged. @param {import('../game/rules.js').Present} present */
+    async removePackage(present) {
+      await this.removeAll(photoPrefix(present, { id: present.roundId }, present));
+      await Promise.all(
+        present.gifts
+          .filter((g) => g.photo)
+          .map((g) => removeAt(/** @type {{ path: string }} */ (g.photo).path).catch(() => {})),
+      );
     },
 
     /** Remove everything under a prefix from photoPrefix(). Failures are logged, not thrown. @param {string} prefix */
