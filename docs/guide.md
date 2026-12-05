@@ -4,6 +4,8 @@ Santa Pack is a family gift exchange with a guessing game built in. Everyone giv
 
 This guide is the reference for the whole game: who can do what, what each stage looks like, and who can see what. It is also the Help page inside the app.
 
+**Want to see it first?** [Take a tour](/demo.html) of an example family, no account needed. Pick a round and whose eyes to see it through, make guesses and unwrap gifts. Nothing you do there is saved.
+
 ## The game in one minute
 
 1. A family **manager** starts a **gift round**, for example "Christmas Eve 2026".

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import request from 'supertest';
 import { startHarness } from './harness.js';
 
 // Each person gets their own example family on their first visit.
@@ -74,4 +75,13 @@ test('leaving deletes it, and it doesn’t come back', async () => {
   await h.as(me).delete(`/api/families/${familyId}/members/${me.uid}`).expect(204);
   assert.equal(await h.store.getFamily(familyId), null);
   assert.deepEqual(await myFamilies(), []);
+});
+
+test('the example photos are public, for the tour, and nothing else is served from there', async () => {
+  const photo = await request(h.app).get('/sample-photos/telescope.jpg').expect(200);
+  assert.equal(photo.type, 'image/jpeg');
+  assert.match(photo.headers['cache-control'], /public/);
+  await request(h.app).get('/sample-photos/not-a-photo.jpg').expect(404);
+  await request(h.app).get('/sample-photos/..%2Ffamily.js').expect(404);
+  await request(h.app).get('/sample-photos/family.js').expect(404);
 });

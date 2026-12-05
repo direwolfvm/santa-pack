@@ -9,6 +9,8 @@ import { createAuthMailApi } from './auth-mail-api.js';
 
 // The Vite build of app/ (npm run build).
 const webRoot = fileURLToPath(new URL('../../dist', import.meta.url));
+// The example family's gift photos (server/sample/).
+const SAMPLE_PHOTO_DIR = fileURLToPath(new URL('../sample/photos/', import.meta.url));
 
 /**
  * The Firebase-backed app: Firebase Auth ID tokens, Firestore behind deny-all
@@ -66,6 +68,14 @@ export default function createFirebaseApp({
   );
   if (mail) app.use('/api', createAuthMailApi({ store, mail, verifiedToken }));
   app.use('/api', createApi({ store, photos, framblywish, sampleFamily, requireUser, requireAdmin }));
+
+  // The example family's photos, for the public tour (/demo.html) and nothing
+  // secret: they are made-up gifts, the same for everyone. The folder holds
+  // only those photos.
+  app.use(
+    '/sample-photos',
+    express.static(SAMPLE_PHOTO_DIR, { maxAge: '1d', index: false, redirect: false, fallthrough: true }),
+  );
 
   // Hashed asset files can be cached for a long time; pages must revalidate.
   app.use('/assets', express.static(`${webRoot}/assets`, { immutable: true, maxAge: '365d', fallthrough: false }));
