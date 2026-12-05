@@ -11,8 +11,10 @@ COPY vite.config.js ./
 COPY app ./app
 # The Help page is built from the guide.
 COPY docs/guide.md ./docs/guide.md
-# The round page shares the cloaked-name shapes with the server.
-COPY server/game/shapes.js ./server/game/shapes.js
+# The round page and the tour share the shapes, the game rules and the
+# example family with the server.
+COPY server/game/shapes.js server/game/rules.js ./server/game/
+COPY server/sample/family.js ./server/sample/family.js
 RUN npm run build
 
 FROM node:22-bookworm-slim AS deps
