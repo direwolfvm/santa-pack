@@ -3,7 +3,6 @@ import { fileURLToPath } from 'node:url';
 import { errorHandler, noStore } from '../http.js';
 import { PHOTO_TYPES, requireSameOriginJson, securityHeaders } from '../security.js';
 import { MAX_PHOTO_BYTES } from './photos.js';
-import { SAMPLE_PHOTOS } from '../sample/family.js';
 import { createApi } from './api.js';
 import { createAuth } from './auth.js';
 import { createAuthMailApi } from './auth-mail-api.js';
@@ -71,12 +70,12 @@ export default function createFirebaseApp({
   app.use('/api', createApi({ store, photos, framblywish, sampleFamily, requireUser, requireAdmin }));
 
   // The example family's photos, for the public tour (/demo.html) and nothing
-  // secret: they are made-up gifts, the same for everyone.
-  app.get('/sample-photos/:file', (req, res, next) => {
-    const name = /^([a-z-]+)\.jpg$/.exec(req.params.file)?.[1];
-    if (!name || !Object.hasOwn(SAMPLE_PHOTOS, name)) return next();
-    res.set('Cache-Control', 'public, max-age=86400').sendFile(`${name}.jpg`, { root: SAMPLE_PHOTO_DIR });
-  });
+  // secret: they are made-up gifts, the same for everyone. The folder holds
+  // only those photos.
+  app.use(
+    '/sample-photos',
+    express.static(SAMPLE_PHOTO_DIR, { maxAge: '1d', index: false, redirect: false, fallthrough: true }),
+  );
 
   // Hashed asset files can be cached for a long time; pages must revalidate.
   app.use('/assets', express.static(`${webRoot}/assets`, { immutable: true, maxAge: '365d', fallthrough: false }));
