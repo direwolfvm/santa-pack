@@ -9,7 +9,7 @@ This guide is the reference for the whole game: who can do what, what each stage
 ## The game in one minute
 
 1. A family **manager** starts a **gift round**, for example "Christmas Eve 2026".
-2. **Giving:** everyone adds the presents they're giving. Each present gets a cloaked name such as "Operation Mistletoe", and optionally photos of the gift and of it wrapped.
+2. **Giving:** everyone adds the gifts they're giving. Each giver wraps **one package for each person**: usually one gift, sometimes a few things together. Each package gets a cloaked name such as "Operation Mistletoe", and optionally a photo of each gift and one of the package wrapped.
 3. **Guessing:** the manager starts guessing. Each person sees their own presents only by cloaked name and wrapped photo. They open the present, can snap a photo of what's inside, and guess who gave it.
 4. **Unwrap it:** when they're ready, each person reveals the giver of their present and finds out if they guessed right.
 5. **The reveal:** the manager reveals everything, and the whole family sees who gave what, every photo, and who guessed best.
@@ -43,7 +43,7 @@ The first time you sign in, you'll find **The Example Family** on your families 
 
 It has one round at each stage, so you can see how a whole round goes:
 
-- **Christmas 2026** is still giving. You've wrapped a dinosaur kit for Cousin Max; add another gift or change it.
+- **Christmas 2026** is still giving. You've wrapped a package for Cousin Max with a dinosaur kit and some stickers in it; add another gift or change them.
 - **Thanksgiving 2026** is guessing. Two gifts are waiting for your guess, with only their shapes and wrapped photos to go on.
 - **Christmas 2025** is complete: every gift unwrapped, who guessed right, and the awards.
 
@@ -64,48 +64,54 @@ Every round moves through three stages, shown by the badge at the top of the rou
 
 ### 1. Giving
 
+In Santa Pack you wrap **one package for each person** you give to. Most packages hold one gift, but if you're giving someone a few things, they all go in the same package. The receiver guesses who gave each package, so a package is what gets a cloaked name, a guess and an unwrap.
+
 Open the round from your family page and use **Add a gift**:
 
 - **Who is it for?** Anyone else in the family.
 - **The gift.** What it really is. Only you can see this until it's unwrapped.
-- **Cloaked name.** A mysterious name the receiver sees while guessing. It starts as three random shapes, such as "🔺 🟦 💛", which you could also draw on the wrapping so they know which package is which. Choose **Shuffle shapes** for another set, or type your own name, such as "Operation Mistletoe". Make it fun, not a giveaway. If you leave it blank, the gift gets three shapes anyway.
+- **Cloaked name.** A mysterious name for the package, which the receiver sees while guessing. It starts as three random shapes, such as "🔺 🟦 💛", which you could also draw on the wrapping so they know which package is which. Choose **Shuffle shapes** for another set, or type your own name, such as "Operation Mistletoe". Make it fun, not a giveaway. If you leave it blank, the package gets three shapes anyway.
 - **Notes.** Anything else, for example where you hid it. Also private until it's unwrapped.
 
-Choose **Wrap it up**. The present appears under **Your gifts**, where you can **Edit** or **Remove** it, and add photos:
+Choose **Wrap it up**. The package appears under **Your gifts**. If you already have a package for that person, the gift goes into it instead (the button says **Add to the package**), and it keeps that package's cloaked name. You can also choose **Add another gift** on a package.
 
-- **The gift:** a photo of the present itself, before you wrap it. It stays secret until the receiver unwraps it in the app.
-- **Wrapped:** a photo of it wrapped. The receiver sees this while guessing, so they know which package is which.
+Each gift in a package has **Edit** and **Remove**. Removing the last gift removes the package. Photos are optional:
 
-Both photos are optional. You can change gifts and photos as long as the round is in giving.
+- **The gift:** a photo of each gift, before you wrap it. It stays secret until the receiver unwraps the package in the app.
+- **Wrapped:** one photo of the wrapped package. The receiver sees this while guessing, so they know which package is which.
 
-While giving, nobody else can see your presents, not even the receiver or a manager. The round progress shows only how many gifts each person has wrapped, so managers can tell who still has shopping to do.
+You can change gifts and photos as long as the round is in giving. To change a package's cloaked name, **Edit** any gift in it.
+
+While giving, nobody else can see your gifts, not even the receiver or a manager. The round progress shows only how many packages each person has wrapped, so managers can tell who still has shopping to do.
 
 #### Gifts from Framblywish
 
-If your family is linked to a Framblywish family, the gifts on your giving list that you marked for Santa Pack (the **Santa Pack gift** flag, or the **For the Santa Pack** category) appear under **Your gifts** when you open the round. Only the gift's name comes over, not its notes, links or pictures. Each one is cloaked as three random shapes until you change it.
+If your family is linked to a Framblywish family, the gifts on your giving list that you marked for Santa Pack (the **Santa Pack gift** flag, or the **For the Santa Pack** category) appear under **Your gifts** when you open the round. Only the gift's name comes over, not its notes, links or pictures. Every gift you marked for the same person goes into your one package for them, alongside any gifts you added here. A new package is cloaked as three random shapes until you change it.
 
-Until guessing starts, renaming the gift or changing who it's for in Framblywish updates it here too; a name you change here stays until you next change it there. Each gift goes into one round only. If you remove it here it won't come back, and unmarking it there doesn't remove it here. Nobody else can see it before they should.
+Until guessing starts, renaming the gift or changing who it's for in Framblywish updates it here too (a gift for someone else moves to your package for them); a name you change here stays until you next change it there. Each gift goes into one round only. If you remove it here it won't come back, and unmarking it there doesn't remove it here. Nobody else can see it before they should.
 
 They come over each time you open the round. To fetch them without reloading, press **Update from Framblywish** under your gifts.
 
-**Joined gifts.** If you join gifts in Framblywish, or set someone's Santa Pack gifts to go over as one, they become a single present here. If the gifts were already here, the oldest one becomes the joined present. It keeps its shapes, notes and photos, and the others are removed. Separate them in Framblywish and they come back apart, with the first one keeping what you set up. A joined present's name is its gifts' names joined with " + ".
+**Joined gifts.** You don't need to join gifts in Framblywish to put them in one package: gifts for the same person always share one here. If you do join them there, they become a single gift in the package, named with their names joined by " + ". If the gifts were already here, the first one becomes the joined gift and keeps its notes and photo, and the others are removed. Separate them in Framblywish and they come back apart, with the first one keeping what you set up.
+
+If you had more than one package for the same person from before packages held several gifts, they're put together into one the next time your Framblywish gifts come over. The oldest package with a wrapped photo keeps its cloaked name and photo.
 
 ### 2. Guessing
 
 When everyone is ready, a manager chooses **Start guessing**. Gifts can't be changed after that, unless a manager moves the round **Back to giving**.
 
-Under **Gifts for you**, each present shows its cloaked name and the giver's wrapped photo, if they took one. For each one:
+Under **Gifts for you**, each package shows its cloaked name and the giver's wrapped photo, if they took one. For each one:
 
-1. **Open the present** (the real one).
+1. **Open the package** (the real one).
 2. **Take a photo** of it unwrapped, if you like, under **Unwrapped**. This photo is yours. The giver can see it too, and the whole family will at the reveal.
 3. **Guess who gave it** with **Who gave this?** and **Save guess**. You can change your guess as often as you like until you unwrap it in the app.
-4. **Unwrap it.** This locks your guess and reveals the gift's name, notes, the giver, and the giver's photo of the gift, next to your own.
+4. **Unwrap it.** This locks your guess and reveals what's inside (each gift's name, notes and the giver's photo of it), and the giver, next to your own photo.
 
 If you choose **Unwrap it** without a guess, you can't guess that one afterwards.
 
 Under **Gifts you gave**, givers can follow along: who their presents are for, and the receiver's guess once they've unwrapped it.
 
-While guessing, the round progress shows only totals ("4 gifts, 2 guessed, 1 unwrapped"), because counts per person could give away who gave to whom.
+While guessing, the round progress shows only totals ("4 packages, 2 guessed, 1 unwrapped"), because counts per person could give away who gave to whom.
 
 ### 3. The reveal
 
@@ -123,11 +129,11 @@ A manager can **Reopen guessing** if the reveal came too early.
 
 ## Photos
 
-Each present can have up to three photos. All of them are optional.
+Each gift in a package can have a photo, and the package has a wrapped and an unwrapped photo. All of them are optional.
 
 | Photo         | Taken by     | When     | Who sees it before the reveal                                                 |
 | ------------- | ------------ | -------- | ----------------------------------------------------------------------------- |
-| **The gift**  | The giver    | Giving   | Only the giver. The receiver sees it once they unwrap the present in the app. |
+| **The gift**  | The giver    | Giving   | Only the giver. The receiver sees it once they unwrap the package in the app. |
 | **Wrapped**   | The giver    | Giving   | The giver, and the receiver during guessing                                   |
 | **Unwrapped** | The receiver | Guessing | The receiver and the giver                                                    |
 
@@ -139,12 +145,12 @@ Photos are made smaller before they're uploaded, which also removes hidden detai
 
 ## Who can see what
 
-|                                                    | Giving                                 | Guessing                                                                                                   | Complete   |
-| -------------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------- |
-| **The giver**                                      | Everything about their own gifts       | Everything about their own gifts, plus the receiver's unwrapped photo, and their guess once they unwrap it | Everything |
-| **The receiver**                                   | Nothing                                | Cloaked name, wrapped photo, their own guess and photo. Everything else once they choose **Unwrap it**.    | Everything |
-| **Everyone else in the family, managers included** | How many gifts each person has wrapped | Totals only                                                                                                | Everything |
-| **Site admins**                                    | Everything                             | Everything                                                                                                 | Everything |
+|                                                    | Giving                                    | Guessing                                                                                                   | Complete   |
+| -------------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------- |
+| **The giver**                                      | Everything about their own gifts          | Everything about their own gifts, plus the receiver's unwrapped photo, and their guess once they unwrap it | Everything |
+| **The receiver**                                   | Nothing                                   | Cloaked name, wrapped photo, their own guess and photo. Everything else once they choose **Unwrap it**.    | Everything |
+| **Everyone else in the family, managers included** | How many packages each person has wrapped | Totals only                                                                                                | Everything |
+| **Site admins**                                    | Everything                                | Everything                                                                                                 | Everything |
 
 These rules are enforced by Santa Pack's server, not just hidden on the screen, so nothing secret reaches anyone's phone or computer before it should.
 

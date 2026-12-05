@@ -1,9 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError } from '../http.js';
 import {
   canMoveStage,
-  PHOTO_KINDS,
+  PACKAGE_PHOTO_KINDS,
   photoActionError,
   presentActionError,
   projectForRecorder,
@@ -12,9 +13,10 @@ import {
   roundReport,
   STAGES,
 } from '../game/rules.js';
+import { planImport } from '../game/packages.js';
 import { buildSampleFamily } from '../sample/build.js';
 import { framblyGuestUid } from './framblywish.js';
-import { photoPrefix, sniffImage } from './photos.js';
+import { giftPhotoPath, photoPrefix, sniffImage } from './photos.js';
 import { freshShapeName } from '../game/shapes.js';
 import { currentUser } from './auth.js';
 
@@ -35,7 +37,10 @@ const name = z.string().trim().min(1, 'Required').max(120);
 const GIFT_NAME_MAX = 300;
 const giftName = z.string().trim().min(1, 'Required').max(GIFT_NAME_MAX);
 const longText = z.string().trim().max(2000);
-const photoKind = z.enum(PHOTO_KINDS);
+const photoKind = z.enum(PACKAGE_PHOTO_KINDS);
+
+/** A new id for a gift inside a package. */
+const newGiftId = () => randomBytes(9).toString('base64url');
 
 const schemas = {
   displayName: z.object({ displayName: z.string().trim().min(1).max(60) }),
@@ -57,8 +62,9 @@ const schemas = {
     description: longText.default(''),
     cloakedName: z.string().trim().max(120).default(''),
   }),
-  presentEdit: z
-    .object({ name: giftName, description: longText, cloakedName: z.string().trim().max(120) })
+  packageEdit: z.object({ cloakedName: z.string().trim().max(120) }),
+  giftEdit: z
+    .object({ name: giftName, description: longText })
     .partial()
     .refine((value) => Object.keys(value).length > 0, 'Nothing to change.'),
   guess: z.object({ guessUid: id.nullable() }),
@@ -351,7 +357,7 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
   api.post('/rounds/:roundId/import', async (req, res) => {
     const user = currentUser(res);
     const { round, family, membership } = await roundAccess(param(req, 'roundId'), user);
-    const counts = { added: 0, updated: 0, same: 0 };
+    const counts = { added: 0, updated: 0, same: 0, merged: 0 };
     if (round.stage !== 'giving' || !family.framblywish || membership?.status !== 'member') {
       res.json(counts);
       return;
@@ -360,38 +366,27 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
     const players = new Set(
       (await store.listMemberships(family.id)).filter((m) => m.status === 'member').map((m) => m.uid),
     );
-    const here = await store.listPresents(round.id);
-    const taken = here.map((p) => p.cloakedName);
-    // This giver's presents from Framblywish whose gift is no longer sent as
-    // itself: if it's now part of a joined present (or split back out of
-    // one), that present takes it over. If it was simply unmarked, it stays.
-    const sentIds = new Set(gifts.map((g) => g.id));
-    const reshaped = here
-      .filter((p) => p.giverUid === user.uid && p.sourceGiftId && !sentIds.has(p.sourceGiftId))
-      .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
+    /** @type {import('../game/packages.js').SentGift[]} */
+    const sent = [];
     for (const gift of gifts) {
       const receiverUid = [gift.recipientId, framblyGuestUid(gift.recipientId)].find((uid) => players.has(uid));
       const giftName = gift.title.trim().slice(0, GIFT_NAME_MAX);
       if (!receiverUid || receiverUid === user.uid || !giftName) continue;
-      const parts = gift.parts ?? [gift.id];
-      const folded = reshaped.filter((p) =>
-        (p.source?.parts ?? [p.sourceGiftId ?? '']).some((id) => parts.includes(id)),
-      );
-      for (const p of folded) reshaped.splice(reshaped.indexOf(p), 1);
-      const exact = here.some((p) => p.sourceGiftId === gift.id);
-      const cloakedName = freshShapeName(taken);
-      const { result, dropped } = await store.importPresent(round, user.uid, {
-        giftId: gift.id,
-        name: giftName,
-        receiverUid,
-        cloakedName,
-        parts,
-        keepId: exact ? undefined : folded[0]?.id,
-        dropIds: (exact ? folded : folded.slice(1)).map((p) => p.id),
-      });
-      for (const p of dropped) await photos.removeAll(photoPrefix(p, { id: p.roundId }, p));
-      if (result !== 'same') taken.push(cloakedName);
-      counts[result] += 1;
+      sent.push({ id: gift.id, name: giftName, receiverUid, parts: gift.parts ?? [gift.id] });
+    }
+    const plan = await store.importGifts(round, user.uid, sent, (found) =>
+      planImport({
+        ...found,
+        sent,
+        base: { roundId: round.id, familyId: family.id, giverUid: user.uid, guessUid: null, revealedAt: null },
+        cloakedName: freshShapeName,
+        newGiftId,
+      }),
+    );
+    if (plan) {
+      Object.assign(counts, plan.counts);
+      for (const { present, kind } of plan.dropPhotos) await photos.remove(present, kind);
+      for (const path of plan.dropGiftPhotos) await photos.removeAt(path);
     }
     res.json(counts);
   });
@@ -477,18 +472,29 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
     if ((await store.getMembership(family.id, input.receiverUid))?.status !== 'member') {
       throw new HttpError(400, 'The receiver must be in this family.');
     }
-    const present = await store.createPresent({
-      roundId: round.id,
-      familyId: family.id,
-      giverUid: actor.uid,
-      receiverUid: input.receiverUid,
-      name: input.name,
-      description: input.description,
-      cloakedName: input.cloakedName || (await roundShapeName(round.id)),
-      guessUid: null,
-      revealedAt: null,
-    });
-    res.status(201).json(projectPresent(present, round.stage, actor));
+    // Each giver wraps one package per person: a second gift for them goes in the same one.
+    const {
+      present,
+      round: current,
+      added,
+    } = await store.addGift(
+      round,
+      {
+        roundId: round.id,
+        familyId: family.id,
+        giverUid: actor.uid,
+        receiverUid: input.receiverUid,
+        cloakedName: input.cloakedName || (await roundShapeName(round.id)),
+        guessUid: null,
+        revealedAt: null,
+      },
+      { id: newGiftId(), name: input.name, description: input.description, photo: null },
+      (latest) => {
+        if (latest.stage !== 'giving')
+          throw new HttpError(409, 'Presents can only be added while the round is giving.');
+      },
+    );
+    res.status(added === 'package' ? 201 : 200).json(projectPresent(present, current.stage, actor));
   });
 
   /**
@@ -514,8 +520,9 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
     res.json(projectPresent(present, round.stage, viewer));
   }
 
+  // The package's cloaked name.
   api.patch('/presents/:presentId', async (req, res) => {
-    const edit = schemas.presentEdit.parse(req.body);
+    const edit = schemas.packageEdit.parse(req.body);
     const presentId = param(req, 'presentId');
     // Clearing the cloaked name gets a fresh set of shapes, so it is never blank.
     if (edit.cloakedName === '') {
@@ -523,6 +530,36 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
       if (present) edit.cloakedName = await roundShapeName(present.roundId);
     }
     await changePresent(req, res, presentId, 'edit', () => edit);
+  });
+
+  // One gift in the package: its name and notes.
+  api.patch('/presents/:presentId/gifts/:giftId', async (req, res) => {
+    const edit = schemas.giftEdit.parse(req.body);
+    const giftId = param(req, 'giftId');
+    await changePresent(req, res, param(req, 'presentId'), 'edit', (present) => {
+      if (!present.gifts.some((g) => g.id === giftId)) throw new HttpError(404, 'That gift is not in this package.');
+      return { gifts: present.gifts.map((g) => (g.id === giftId ? { ...g, ...edit } : g)) };
+    });
+  });
+
+  // Take one gift out. The last one out takes the package with it.
+  api.delete('/presents/:presentId/gifts/:giftId', async (req, res) => {
+    const presentId = param(req, 'presentId');
+    const existing = await store.getPresent(presentId);
+    if (!existing) throw new HttpError(404, 'That present was not found.');
+    const { isManager } = await familyAccess(existing.familyId, currentUser(res));
+    const viewer = await actorFor(req, res, existing.familyId, isManager);
+    const { present, gift, emptied, round } = await store.removeGift(presentId, param(req, 'giftId'), (current, r) => {
+      const refusal = presentActionError('delete', current, r.stage, viewer);
+      if (refusal) throw new HttpError(403, refusal);
+    });
+    if (gift.photo) await photos.removeAt(gift.photo.path);
+    if (emptied) {
+      await photos.removePackage(present);
+      res.status(204).end();
+      return;
+    }
+    res.json(projectPresent(present, round.stage, viewer));
   });
 
   api.put('/presents/:presentId/guess', async (req, res) => {
@@ -554,11 +591,11 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
     if (!existing) throw new HttpError(404, 'That present was not found.');
     const { isManager } = await familyAccess(existing.familyId, currentUser(res));
     const viewer = await actorFor(req, res, existing.familyId, isManager);
-    await store.deletePresent(presentId, (present, round) => {
+    const deleted = await store.deletePresent(presentId, (present, round) => {
       const refusal = presentActionError('delete', present, round.stage, viewer);
       if (refusal) throw new HttpError(403, refusal);
     });
-    await photos.removeAll(photoPrefix(existing, { id: existing.roundId }, existing));
+    await photos.removePackage(deleted);
     res.status(204).end();
   });
 
@@ -673,8 +710,7 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
       familyId: family.id,
       giverUid: null,
       receiverUid: input.receiverUid,
-      name: /** @type {string} */ (input.name),
-      description: '',
+      gifts: [{ id: newGiftId(), name: /** @type {string} */ (input.name), description: '', photo: null }],
       cloakedName: await roundShapeName(round.id),
       guessUid: input.guessUid ?? null,
       revealedAt: null,
@@ -697,7 +733,14 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
       if (edit.guessUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
       await requireMember(present.familyId, edit.guessUid);
     }
-    res.json(await recordChange(res, present.id, () => edit));
+    const { name: renamed, ...rest } = edit;
+    res.json(
+      await recordChange(res, present.id, (current) => ({
+        ...rest,
+        // A present the recorder added holds the one gift they named.
+        ...(renamed !== undefined ? { gifts: current.gifts.map((g, i) => (i ? g : { ...g, name: renamed })) } : {}),
+      })),
+    );
   });
 
   // The giver is revealed. For a present the recorder added, they say who it
@@ -751,9 +794,10 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
   });
 
   // ---- photos ----
-  // Each present can have a photo of the gift and of it wrapped (by the giver)
-  // and of it unwrapped (by the receiver). Who may see or change each one is
-  // decided by projectPresent and photoActionError, like everything else.
+  // Each gift in a package can have a photo (by the giver), and the package a
+  // photo of it wrapped (by the giver) and unwrapped (by the receiver). Who
+  // may see or change each one is decided by projectPresent and
+  // photoActionError, like everything else.
 
   /** The present, its round, and who is acting (the user, or a guest they play for). @param {import('express').Request} req @param {Response} res */
   async function presentContext(req, res) {
@@ -812,6 +856,68 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
       return { photos: rest };
     });
     await photos.remove(present, kind);
+    res.json(projectPresent(updated.present, updated.round.stage, actor));
+  });
+
+  /** @param {import('express').Request} req */
+  const giftParam = (req) => param(req, 'giftId');
+
+  api.get('/presents/:presentId/gifts/:giftId/photo', async (req, res) => {
+    const giftId = giftParam(req);
+    const { present, round, actor } = await presentContext(req, res);
+    const shown = projectPresent(present, round.stage, actor);
+    const gift = present.gifts.find((g) => g.id === giftId);
+    // The same 404 whether the photo is hidden from this viewer or doesn't exist.
+    if (!gift?.photo || !shown || !('gifts' in shown) || !shown.gifts.some((g) => g.id === giftId && g.photo)) {
+      throw new HttpError(404, 'No photo here.');
+    }
+    const photo = await photos.readAt(gift.photo.path);
+    if (!photo) throw new HttpError(404, 'No photo here.');
+    res.type(photo.contentType).set('X-Content-Type-Options', 'nosniff').send(photo.data);
+  });
+
+  api.put('/presents/:presentId/gifts/:giftId/photo', async (req, res) => {
+    const giftId = giftParam(req);
+    const data = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!data?.length) throw new HttpError(400, 'Send a photo.');
+    const contentType = sniffImage(data);
+    if (!contentType) throw new HttpError(400, 'Photos must be JPEG, PNG or WebP images.');
+    const { present, round, actor } = await presentContext(req, res);
+    const refusal = photoActionError('gift', present, round.stage, actor);
+    if (refusal) throw new HttpError(403, refusal);
+    const gift = present.gifts.find((g) => g.id === giftId);
+    if (!gift) throw new HttpError(404, 'That gift is not in this package.');
+    await store.consumeRateLimit(`photo:${currentUser(res).uid}`, 60, 60 * 60_000);
+
+    const path = gift.photo?.path ?? giftPhotoPath(present, giftId);
+    await photos.saveAt(path, data, contentType);
+    try {
+      const updated = await store.updatePresent(present.id, (current, currentRound) => {
+        const late = photoActionError('gift', current, currentRound.stage, actor);
+        if (late) throw new HttpError(403, late);
+        if (!current.gifts.some((g) => g.id === giftId)) throw new HttpError(404, 'That gift is not in this package.');
+        const at = new Date().toISOString();
+        return { gifts: current.gifts.map((g) => (g.id === giftId ? { ...g, photo: { at, path } } : g)) };
+      });
+      res.json(projectPresent(updated.present, updated.round.stage, actor));
+    } catch (error) {
+      // Refused after all: don't leave a photo the gift doesn't list.
+      if (!gift.photo) await photos.removeAt(path);
+      throw error;
+    }
+  });
+
+  api.delete('/presents/:presentId/gifts/:giftId/photo', async (req, res) => {
+    const giftId = giftParam(req);
+    const { present, actor } = await presentContext(req, res);
+    const gift = present.gifts.find((g) => g.id === giftId);
+    if (!gift) throw new HttpError(404, 'That gift is not in this package.');
+    const updated = await store.updatePresent(present.id, (current, currentRound) => {
+      const refusal = photoActionError('gift', current, currentRound.stage, actor);
+      if (refusal) throw new HttpError(403, refusal);
+      return { gifts: current.gifts.map((g) => (g.id === giftId ? { ...g, photo: null } : g)) };
+    });
+    if (gift.photo) await photos.removeAt(gift.photo.path);
     res.json(projectPresent(updated.present, updated.round.stage, actor));
   });
 

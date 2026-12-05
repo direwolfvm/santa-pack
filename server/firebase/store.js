@@ -11,7 +11,10 @@ import { HttpError } from '../http.js';
  *   memberships/{familyId}_{uid}     { familyId, uid, status: 'pending'|'member', familyRole: 'member'|'manager', createdAt,
  *                                      kind?: 'guest', displayName? }  (guests: uid 'guest-…', no account)
  *   rounds/{id}                      { familyId, name, stage, createdAt }
- *   presents/{id}                    { roundId, familyId, giverUid, receiverUid, name, description, cloakedName, guessUid, revealedAt, openedAt?, recorded?, createdAt }
+ *   presents/{id}                    { roundId, familyId, giverUid, receiverUid, gifts: Gift[], sourceGiftIds, cloakedName, guessUid,
+ *                                      revealedAt, openedAt?, recorded?, photos?, createdAt }  (one wrapped package)
+ *                                    Older presents hold a single gift as name, description, sourceGiftId, source and
+ *                                    photos.gift; asPresent reads them as a package of one, and the next write updates them.
  *   rateLimits/{sha256(key)}         { count, windowStart }
  *   importDismissals/{presentId}     { uid, at }  (a present brought over from Framblywish, then removed: don't bring it back)
  *   audit/{auto}                     { at, uid, action, target }
@@ -19,6 +22,8 @@ import { HttpError } from '../http.js';
  * @typedef {import('firebase-admin/firestore').Firestore} Firestore
  * @typedef {import('firebase-admin/firestore').Transaction} Transaction
  * @typedef {import('../game/rules.js').Present} Present
+ * @typedef {import('../game/rules.js').Gift} Gift
+ * @typedef {Omit<Present, 'id'>} NewPresent
  * @typedef {import('../game/rules.js').Stage} Stage
  * @typedef {{ uid: string, email: string, displayName: string, role: 'user' | 'admin', disabled: boolean, createdAt: string }} User
  * @typedef {{ id: string, name: string, joinCode: string, createdAt: string, framblywish?: { id: string, name: string }, sample?: boolean }} Family
@@ -44,6 +49,47 @@ const now = () => new Date().toISOString();
  */
 function withId(snap) {
   return snap.exists ? /** @type {T} */ ({ id: snap.id, ...snap.data() }) : null;
+}
+
+/**
+ * A present from Firestore, as a package of gifts. Older presents had a
+ * single gift's fields on the present itself: they read as a package of one,
+ * whose gift keeps the present's id and its photo where it was stored.
+ *
+ * @param {import('firebase-admin/firestore').DocumentSnapshot} snap
+ * @returns {Present}
+ */
+export function asPresent(snap) {
+  const data = /** @type {Record<string, any>} */ (snap.data());
+  const { name, description, sourceGiftId, source, sourceGiftIds: _ids, photos, ...rest } = data;
+  const { gift: giftPhotoAt, ...packagePhotos } = photos ?? {};
+  /** @type {Gift[]} */
+  const gifts = data.gifts ?? [
+    {
+      id: snap.id,
+      name: name ?? '',
+      description: description ?? '',
+      photo: giftPhotoAt
+        ? { at: giftPhotoAt, path: `families/${data.familyId}/rounds/${data.roundId}/presents/${snap.id}/gift` }
+        : null,
+      ...(sourceGiftId ? { sourceGiftId } : {}),
+      ...(source ? { source } : {}),
+    },
+  ];
+  return /** @type {Present} */ ({ id: snap.id, ...rest, gifts, ...(photos ? { photos: packagePhotos } : {}) });
+}
+
+/**
+ * What's stored for a present: no id, the Framblywish gift ids in it (to look
+ * them up), and nothing undefined (Firestore refuses it). Everything in a
+ * present is plain JSON.
+ * @param {NewPresent & { id?: string }} present
+ */
+function toDoc(present) {
+  const { id: _id, ...doc } = present;
+  return JSON.parse(
+    JSON.stringify({ ...doc, sourceGiftIds: present.gifts.flatMap((g) => (g.sourceGiftId ? [g.sourceGiftId] : [])) }),
+  );
 }
 
 /** @param {Firestore} db */
@@ -347,95 +393,109 @@ export function createStore(db) {
     },
 
     // ---- presents ----
+    // A present is one wrapped package from one giver to one receiver, with
+    // the gifts inside it in `gifts`.
 
-    /** @param {Omit<Present, 'id'>} present @returns {Promise<Present>} */
+    /** @param {NewPresent} present @returns {Promise<Present>} */
     async createPresent(present) {
       const ref = presents.doc();
-      await ref.create({ ...present, createdAt: now() });
-      return { id: ref.id, ...present };
+      const created = { ...present, createdAt: now() };
+      await ref.create(toDoc(created));
+      return { id: ref.id, ...created };
     },
 
     /**
-     * Add or refresh a present brought over from Framblywish. Each gift lands
-     * in one round only, and only while that round is giving. A change made
-     * there is copied; a change the giver made here is left alone. A present
-     * without a cloaked name (from before shapes) is given `cloakedName`.
+     * Put a gift into the giver's package for this receiver in this round,
+     * making the package (with `package_`'s cloaked name) if there isn't one.
+     * Checked against the round's current stage by `check`.
      *
-     * Framblywish can join gifts into one present, which comes with a new id
-     * and lists the gifts in it as `parts`. Presents already here for those
-     * gifts are folded: `keepId` takes the new id (keeping its teaser name,
-     * notes and photos), and `dropIds` are deleted, without counting as
-     * removed by the giver. Separating gifts again works the same way round.
+     * @param {Round} round
+     * @param {Omit<NewPresent, 'gifts'>} package_
+     * @param {Gift} gift
+     * @param {(round: Round) => void} check throws to refuse
+     * @returns {Promise<{ present: Present, round: Round, added: 'package' | 'gift' }>}
+     */
+    async addGift(round, package_, gift, check) {
+      return db.runTransaction(async (tx) => {
+        const current = /** @type {Round | null} */ (withId(await tx.get(rounds.doc(round.id))));
+        if (!current) throw new HttpError(404, 'That gift round no longer exists.');
+        check(current);
+        const mine = (
+          await tx.get(presents.where('roundId', '==', round.id).where('giverUid', '==', package_.giverUid))
+        ).docs
+          .map(asPresent)
+          .filter((p) => p.receiverUid === package_.receiverUid)
+          .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
+        const existing = mine[0];
+        if (existing) {
+          const present = { ...existing, gifts: [...existing.gifts, gift] };
+          tx.set(presents.doc(existing.id), toDoc(present));
+          return { present, round: current, added: /** @type {const} */ ('gift') };
+        }
+        const ref = presents.doc();
+        const present = { ...package_, gifts: [gift], createdAt: now() };
+        tx.create(ref, toDoc(present));
+        return { present: { id: ref.id, ...present }, round: current, added: /** @type {const} */ ('package') };
+      });
+    },
+
+    /**
+     * Bring the giver's Framblywish gifts into their packages in this round
+     * (server/game/packages.js decides how), only while it is giving.
      *
      * @param {Round} round @param {string} giverUid
-     * @param {{ giftId: string, name: string, receiverUid: string, cloakedName: string, parts: string[],
-     *   keepId?: string, dropIds?: string[] }} gift
-     * @returns {Promise<{ result: 'added' | 'updated' | 'same', dropped: Present[] }>}
+     * @param {import('../game/packages.js').SentGift[]} sent
+     * @param {(input: { packages: Present[], dismissed: Set<string>, elsewhere: Set<string>, taken: string[] }) =>
+     *   import('../game/packages.js').PackagePlan} decide
+     * @returns {Promise<import('../game/packages.js').PackagePlan | null>} null when the round isn't giving.
      */
-    async importPresent(round, giverUid, { giftId, name, receiverUid, cloakedName, parts, keepId, dropIds = [] }) {
+    async importGifts(round, giverUid, sent, decide) {
       return db.runTransaction(async (tx) => {
-        const [roundSnap, dismissed, ownId, keepSnap, ...dropSnaps] = await tx.getAll(
-          rounds.doc(round.id),
-          dismissals.doc(`fw-${giftId}`),
-          presents.doc(`fw-${giftId}`),
-          presents.doc(keepId ?? `fw-${giftId}`),
-          ...dropIds.map((dropId) => presents.doc(dropId)),
-        );
-        const same = { result: /** @type {const} */ ('same'), dropped: [] };
-        if (dismissed.exists || roundSnap.data()?.stage !== 'giving') return same;
-        const found = (await tx.get(presents.where('sourceGiftId', '==', giftId).limit(1))).docs[0];
-        /** Still this giver's, in this round, and from Framblywish. @param {Present | null} p */
-        const ours = (p) => Boolean(p && p.roundId === round.id && p.giverUid === giverUid && p.sourceGiftId);
-        const existing = /** @type {Present | null} */ (found ? withId(found) : null);
-        if (existing && !ours(existing)) return same; // It went into another round.
-        const kept = existing ?? /** @type {Present | null} */ (keepId ? withId(keepSnap) : null);
-        const target = kept && ours(kept) ? kept : null;
-        const dropped = /** @type {Present[]} */ (dropSnaps.map(withId)).filter(
-          (p) => ours(p) && p.id !== target?.id && p.sourceGiftId !== giftId,
-        );
-        for (const p of dropped) tx.delete(presents.doc(p.id));
-        const source = { name, receiverUid, parts };
-        if (!target) {
-          // A free id: fw-<gift>, unless a folded present is already using it.
-          const ref = ownId.exists ? presents.doc() : presents.doc(`fw-${giftId}`);
-          tx.create(ref, {
-            roundId: round.id,
-            familyId: round.familyId,
-            giverUid,
-            receiverUid,
-            name,
-            description: '',
-            cloakedName: dropped.find((p) => p.cloakedName)?.cloakedName ?? cloakedName,
-            guessUid: null,
-            revealedAt: null,
-            sourceGiftId: giftId,
-            source,
-            createdAt: now(),
-          });
-          return { result: 'added', dropped };
+        const roundSnap = await tx.get(rounds.doc(round.id));
+        if (roundSnap.data()?.stage !== 'giving') return null;
+        const ids = sent.map((g) => g.id);
+        const dismissedSnaps = ids.length ? await tx.getAll(...ids.map((id) => dismissals.doc(`fw-${id}`))) : [];
+        const dismissed = new Set(ids.filter((_, i) => dismissedSnaps[i].exists));
+        // Gifts already brought into another round (or by someone else) stay there.
+        /** @type {Set<string>} */
+        const elsewhere = new Set();
+        for (let i = 0; i < ids.length; i += 30) {
+          const chunk = ids.slice(i, i + 30);
+          const [now_, legacy] = await Promise.all([
+            tx.get(presents.where('sourceGiftIds', 'array-contains-any', chunk)),
+            tx.get(presents.where('sourceGiftId', 'in', chunk)),
+          ]);
+          for (const doc of [...now_.docs, ...legacy.docs]) {
+            const p = asPresent(doc);
+            if (p.roundId === round.id && p.giverUid === giverUid) continue;
+            for (const g of p.gifts)
+              if (g.sourceGiftId && chunk.includes(g.sourceGiftId)) elsewhere.add(g.sourceGiftId);
+          }
         }
-        /** @type {Partial<Present>} */
-        const patch = {};
-        if (target.sourceGiftId !== giftId) patch.sourceGiftId = giftId;
-        if (target.source?.name !== name) patch.name = name;
-        if (target.source?.receiverUid !== receiverUid) patch.receiverUid = receiverUid;
-        if (!target.cloakedName) patch.cloakedName = cloakedName;
-        const sameParts = (target.source?.parts ?? [target.sourceGiftId]).join() === parts.join();
-        if (!Object.keys(patch).length && sameParts && !dropped.length) return same;
-        tx.update(presents.doc(target.id), { ...patch, source });
-        return { result: Object.keys(patch).length || dropped.length ? 'updated' : 'same', dropped };
+        const inRound = (await tx.get(presents.where('roundId', '==', round.id))).docs.map(asPresent);
+        const plan = decide({
+          packages: inRound.filter((p) => p.giverUid === giverUid),
+          dismissed,
+          elsewhere,
+          taken: inRound.map((p) => p.cloakedName),
+        });
+        for (const p of plan.remove) tx.delete(presents.doc(p.id));
+        for (const p of plan.update) tx.set(presents.doc(p.id), toDoc(p));
+        for (const p of plan.create) tx.create(presents.doc(), toDoc({ ...p, createdAt: now() }));
+        return plan;
       });
     },
 
     /** @param {string} id @returns {Promise<Present | null>} */
     async getPresent(id) {
-      return withId(await presents.doc(id).get());
+      const snap = await presents.doc(id).get();
+      return snap.exists ? asPresent(snap) : null;
     },
 
     /** @param {string} roundId @returns {Promise<Present[]>} */
     async listPresents(roundId) {
       const snap = await presents.where('roundId', '==', roundId).get();
-      return snap.docs.map((doc) => /** @type {Present} */ ({ id: doc.id, ...doc.data() }));
+      return snap.docs.map(asPresent);
     },
 
     /**
@@ -449,29 +509,64 @@ export function createStore(db) {
     async updatePresent(id, decide) {
       const ref = presents.doc(id);
       return db.runTransaction(async (tx) => {
-        const present = /** @type {Present | null} */ (withId(await tx.get(ref)));
-        if (!present) throw new HttpError(404, 'That present no longer exists.');
+        const snap = await tx.get(ref);
+        if (!snap.exists) throw new HttpError(404, 'That present no longer exists.');
+        const present = asPresent(snap);
         const round = /** @type {Round | null} */ (withId(await tx.get(rounds.doc(present.roundId))));
         if (!round) throw new HttpError(404, 'That gift round no longer exists.');
-        const patch = decide(present, round);
-        tx.update(ref, patch);
-        return { present: { ...present, ...patch }, round };
+        const updated = { ...present, ...decide(present, round) };
+        tx.set(ref, toDoc(updated));
+        return { present: updated, round };
       });
     },
 
-    /** @param {string} id @param {(present: Present, round: Round) => void} check throws to refuse */
+    /**
+     * Delete a present, remembering any Framblywish gifts in it so the next
+     * import doesn't bring them back.
+     * @param {string} id @param {(present: Present, round: Round) => void} check throws to refuse
+     * @returns {Promise<Present>} what was deleted
+     */
     async deletePresent(id, check) {
       const ref = presents.doc(id);
-      await db.runTransaction(async (tx) => {
-        const present = /** @type {Present | null} */ (withId(await tx.get(ref)));
-        if (!present) throw new HttpError(404, 'That present no longer exists.');
+      return db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) throw new HttpError(404, 'That present no longer exists.');
+        const present = asPresent(snap);
         const round = /** @type {Round | null} */ (withId(await tx.get(rounds.doc(present.roundId))));
         if (!round) throw new HttpError(404, 'That gift round no longer exists.');
         check(present, round);
         tx.delete(ref);
-        // Keyed by the gift, not the present: a folded present can carry another gift's id.
-        if (present.sourceGiftId)
-          tx.set(dismissals.doc(`fw-${present.sourceGiftId}`), { uid: present.giverUid, at: now() });
+        for (const g of present.gifts) {
+          if (g.sourceGiftId) tx.set(dismissals.doc(`fw-${g.sourceGiftId}`), { uid: present.giverUid, at: now() });
+        }
+        return present;
+      });
+    },
+
+    /**
+     * Take one gift out of its package. The last gift out takes the package
+     * with it. A Framblywish gift is remembered as removed, as above.
+     *
+     * @param {string} presentId @param {string} giftId
+     * @param {(present: Present, round: Round) => void} check throws to refuse
+     * @returns {Promise<{ present: Present, gift: Gift, emptied: boolean, round: Round }>}
+     */
+    async removeGift(presentId, giftId, check) {
+      const ref = presents.doc(presentId);
+      return db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) throw new HttpError(404, 'That present no longer exists.');
+        const present = asPresent(snap);
+        const round = /** @type {Round | null} */ (withId(await tx.get(rounds.doc(present.roundId))));
+        if (!round) throw new HttpError(404, 'That gift round no longer exists.');
+        check(present, round);
+        const gift = present.gifts.find((g) => g.id === giftId);
+        if (!gift) throw new HttpError(404, 'That gift is not in this package.');
+        const rest = present.gifts.filter((g) => g !== gift);
+        if (rest.length) tx.set(ref, toDoc({ ...present, gifts: rest }));
+        else tx.delete(ref);
+        if (gift.sourceGiftId) tx.set(dismissals.doc(`fw-${gift.sourceGiftId}`), { uid: present.giverUid, at: now() });
+        return { present: { ...present, gifts: rest }, gift, emptied: !rest.length, round };
       });
     },
 

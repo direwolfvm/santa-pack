@@ -48,7 +48,9 @@ test('@mobile a visitor tours the example family without an account', async ({ p
   // The giving round shows only the viewer's own gifts.
   await page.getByRole('button', { name: /Christmas 2026/ }).click();
   await page.getByLabel('Seeing it as').selectOption({ label: 'You' });
-  await expect(page.getByText('Dinosaur dig kit')).toBeVisible();
+  // One package for Cousin Max, with two gifts in it.
+  await expect(page.locator('.gift-list')).toContainText('Dinosaur dig kit');
+  await expect(page.locator('.gift-list')).toContainText('Glow-in-the-dark dinosaur stickers');
   await expect(page.getByText('Scarf')).toHaveCount(0);
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);

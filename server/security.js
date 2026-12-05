@@ -36,7 +36,7 @@ export function securityHeaders({ extraConnectSrc = [] } = {}) {
 
 /** Image types a photo upload may declare (the server checks the bytes too). */
 export const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const PHOTO_UPLOAD = /^\/presents\/[^/]+\/photos\/[a-z]+$/;
+const PHOTO_UPLOAD = /^\/presents\/[^/]+\/(photos\/[a-z]+|gifts\/[^/]+\/photo)$/;
 
 /**
  * For writes: the Origin header, when present, must be one of ours, and the

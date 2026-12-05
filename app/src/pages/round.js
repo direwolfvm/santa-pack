@@ -17,18 +17,23 @@ import {
 
 /**
  * What the server sends. It decides which fields each person may see, so a
- * cloaked present simply has no name, description or giver.
+ * cloaked present simply has no gifts or giver.
+ *
+ * A present is one wrapped package from one giver to one receiver; the gifts
+ * inside each have a name, notes and a photo.
  *
  * @typedef {'giving' | 'guessing' | 'complete'} Stage
- * @typedef {'gift' | 'wrapped' | 'unwrapped'} PhotoKind
+ * @typedef {'wrapped' | 'unwrapped'} PhotoKind
  * @typedef {{ uid: string, displayName: string, guest?: boolean }} Member
+ * @typedef {{ id: string, name: string, description: string, photo: string | null, fromFramblywish: boolean }} GiftView
  * @typedef {{
  *   id: string, receiverUid: string, cloakedName: string, guessUid: string | null, revealed: boolean,
- *   giverUid?: string, name?: string, description?: string, correct?: boolean | null,
+ *   giverUid?: string, name?: string, gifts?: GiftView[], correct?: boolean | null,
  *   fromFramblywish?: boolean,
  *   photos?: Partial<Record<PhotoKind, string>>,
  * }} PresentView
- *   `photos` lists only the photos this person may see, with when each was added.
+ *   `photos` lists only the package photos this person may see, with when each was added.
+ *   `name` is the gifts' names together.
  * @typedef {{ uid: string, giving: number, receiving?: number, guessedRight?: number }} PersonProgress
  * @typedef {{ totals: { presents: number, guessed: number, revealed: number }, people: PersonProgress[] }} Progress
  * @typedef {{
@@ -65,49 +70,82 @@ let view;
 const nameOf = (uid) => view.members.find((m) => m.uid === uid)?.displayName ?? 'Someone';
 
 const PHOTO_LABELS = /** @type {Record<PhotoKind, string>} */ ({
-  gift: 'The gift',
   wrapped: 'Wrapped',
   unwrapped: 'Unwrapped',
 });
 
 /**
- * A row of a present's photos. Each slot shows the photo if this person may
- * see it, and offers to add or change it when `editable` (the server checks
- * again).
+ * One photo: shown if this person may see it, with an offer to add or change
+ * it when `editable` (the server checks again).
+ *
+ * @param {string} apiPath @param {string | null | undefined} version
+ * @param {{ label: string, hint?: string, editable?: boolean, small?: boolean }} options
+ */
+function slot(apiPath, version, { label, hint, editable, small = false }) {
+  const path = asActor(apiPath);
+  return photoSlot({
+    path,
+    version: version ?? undefined,
+    label,
+    hint,
+    editable,
+    small,
+    onChange: async (action) => {
+      try {
+        if ('upload' in action) {
+          await uploadPhoto(path, action.upload);
+          announce('Photo saved.');
+        } else {
+          if (!(await confirmDialog('Remove this photo?', { confirmLabel: 'Remove', danger: true }))) return;
+          await removePhoto(path);
+          announce('Photo removed.');
+        }
+        await load();
+      } catch (error) {
+        announceError(error);
+      }
+    },
+  });
+}
+
+/** @param {PresentView} present @param {GiftView} gift */
+const giftPhotoPath = (present, gift) =>
+  `/api/presents/${encodeURIComponent(present.id)}/gifts/${encodeURIComponent(gift.id)}/photo`;
+
+/**
+ * A row of photos: the package's (by kind), and with `gifts`, each gift's.
  *
  * @param {PresentView} present
  * @param {Array<[PhotoKind, { label?: string, hint?: string, editable?: boolean }]>} slots
- * @param {{ small?: boolean }} [options]
+ * @param {{ small?: boolean, gifts?: boolean }} [options]
  */
-function photoRow(present, slots, { small = false } = {}) {
-  const figures = slots.map(([kind, { label, hint, editable }]) => {
-    const path = asActor(`/api/presents/${encodeURIComponent(present.id)}/photos/${kind}`);
-    return photoSlot({
-      path,
-      version: present.photos?.[kind],
-      label: label ?? PHOTO_LABELS[kind],
-      hint,
-      editable,
-      small,
-      onChange: async (action) => {
-        try {
-          if ('upload' in action) {
-            await uploadPhoto(path, action.upload);
-            announce('Photo saved.');
-          } else {
-            if (!(await confirmDialog('Remove this photo?', { confirmLabel: 'Remove', danger: true }))) return;
-            await removePhoto(path);
-            announce('Photo removed.');
-          }
-          await load();
-        } catch (error) {
-          announceError(error);
-        }
-      },
-    });
-  });
+function photoRow(present, slots, { small = false, gifts = false } = {}) {
+  const figures = [
+    ...(gifts
+      ? (present.gifts ?? []).map((gift) => slot(giftPhotoPath(present, gift), gift.photo, { label: gift.name, small }))
+      : []),
+    ...slots.map(([kind, { label, hint, editable }]) =>
+      slot(`/api/presents/${encodeURIComponent(present.id)}/photos/${kind}`, present.photos?.[kind], {
+        label: label ?? PHOTO_LABELS[kind],
+        hint,
+        editable,
+        small,
+      }),
+    ),
+  ];
   const shown = figures.filter((figure) => figure !== null);
   return shown.length ? h('div', { class: small ? 'photo-row photo-row--small' : 'photo-row' }, shown) : null;
+}
+
+/** What's inside a package, for someone allowed to see it. @param {PresentView} present */
+function giftList(present) {
+  return h(
+    'ul',
+    { class: 'gift-list' },
+    (present.gifts ?? []).map((gift) =>
+      h('li', null, h('strong', null, gift.name), gift.description ? ` — ${gift.description}` : ''),
+    ),
+  );
 }
 
 async function load() {
@@ -209,35 +247,8 @@ function stageControls() {
 function givingSection() {
   const mine = view.presents.filter((p) => p.giverUid === view.me.uid);
   const others = view.members.filter((m) => m.uid !== view.me.uid);
-
-  const cards = mine.map((present) => {
-    const remove = h('button', { type: 'button', class: 'secondary button--small' }, 'Remove');
-    remove.addEventListener('click', () =>
-      withBusy(remove, async () => {
-        if (!(await confirmDialog(`Remove “${present.name}”?`, { confirmLabel: 'Remove', danger: true }))) return;
-        await api(asActor(`/api/presents/${encodeURIComponent(present.id)}`), { method: 'DELETE' });
-        await load();
-      }),
-    );
-    const edit = h('button', { type: 'button', class: 'secondary button--small' }, 'Edit');
-    edit.addEventListener('click', () => {
-      fillForm(present);
-    });
-    return h(
-      'article',
-      { class: 'present-card' },
-      h('h3', null, present.name ?? ''),
-      h('p', { class: 'muted' }, `For ${nameOf(present.receiverUid)}`),
-      h('p', null, 'Cloaked as ', h('em', null, present.cloakedName || '(no cloaked name)')),
-      present.fromFramblywish ? h('p', { class: 'muted' }, 'Brought over from Framblywish') : null,
-      present.description ? h('p', { class: 'muted' }, present.description) : null,
-      photoRow(present, [
-        ['gift', { editable: true, hint: 'Only you see this until it’s unwrapped.' }],
-        ['wrapped', { editable: true, hint: 'They’ll see this while guessing, so they know which one it is.' }],
-      ]),
-      h('div', { class: 'present-card__actions' }, edit, remove),
-    );
-  });
+  /** @param {string} uid */
+  const packageFor = (uid) => mine.find((p) => p.receiverUid === uid);
 
   const receiver = h(
     'select',
@@ -245,17 +256,28 @@ function givingSection() {
     h('option', { value: '' }, 'Choose someone'),
     others.map((m) => h('option', { value: m.uid }, m.displayName)),
   );
-  const editingId = h('input', { type: 'hidden', name: 'presentId', value: '' });
+  const editingPresent = h('input', { type: 'hidden', name: 'presentId', value: '' });
+  const editingGift = h('input', { type: 'hidden', name: 'giftId', value: '' });
   const cloakInput = h('input', { id: 'cloakedName', name: 'cloakedName', maxlength: 120, value: shapeName() });
   const shuffle = h('button', { type: 'button', class: 'secondary button--small' }, 'Shuffle shapes');
   shuffle.addEventListener('click', () => {
     cloakInput.value = shapeName();
   });
+  const cloakField = h(
+    'label',
+    { for: 'cloakedName', class: 'cloak-field' },
+    'Cloaked name (what they see while guessing)',
+    h('span', { class: 'cloak-field__row' }, cloakInput, shuffle),
+    h('span', { class: 'muted cloak-field__hint' }, 'Three random shapes. Shuffle them, or type your own.'),
+  );
+  // Adding for someone you already have a package for puts it in that package.
+  const joinsNote = h('p', { class: 'muted', hidden: true });
   const submit = h('button', { type: 'submit' }, 'Wrap it up');
   const form = h(
     'form',
     { id: 'presentForm', class: 'inline-form' },
-    editingId,
+    editingPresent,
+    editingGift,
     h('label', { for: 'receiverUid' }, 'Who is it for?', receiver),
     h(
       'label',
@@ -263,13 +285,8 @@ function givingSection() {
       'The gift',
       h('input', { id: 'presentName', name: 'name', maxlength: 300, required: true }),
     ),
-    h(
-      'label',
-      { for: 'cloakedName', class: 'cloak-field' },
-      'Cloaked name (what they see while guessing)',
-      h('span', { class: 'cloak-field__row' }, cloakInput, shuffle),
-      h('span', { class: 'muted cloak-field__hint' }, 'Three random shapes. Shuffle them, or type your own.'),
-    ),
+    cloakField,
+    joinsNote,
     h(
       'label',
       { for: 'description' },
@@ -278,32 +295,116 @@ function givingSection() {
     ),
     submit,
   );
+  const nameInput = /** @type {HTMLInputElement} */ (form.elements.namedItem('name'));
+  const notesInput = /** @type {HTMLTextAreaElement} */ (form.elements.namedItem('description'));
 
-  /** @param {PresentView} present */
-  function fillForm(present) {
-    editingId.value = present.id;
+  function showPackageChoice() {
+    const existing = editingGift.value ? null : packageFor(receiver.value);
+    cloakField.hidden = Boolean(existing);
+    joinsNote.hidden = !existing;
+    if (existing) {
+      joinsNote.textContent = `It goes in your package for ${nameOf(existing.receiverUid)}, cloaked as “${existing.cloakedName}”.`;
+    }
+    submit.textContent = editingGift.value ? 'Save changes' : existing ? 'Add to the package' : 'Wrap it up';
+  }
+  receiver.addEventListener('change', showPackageChoice);
+
+  /** Start a new gift for this person. @param {PresentView} present */
+  function addTo(present) {
+    editingPresent.value = '';
+    editingGift.value = '';
+    receiver.disabled = false;
     receiver.value = present.receiverUid;
-    receiver.disabled = true;
-    /** @type {HTMLInputElement} */ (form.elements.namedItem('name')).value = present.name ?? '';
-    cloakInput.value = present.cloakedName || shapeName();
-    /** @type {HTMLTextAreaElement} */ (form.elements.namedItem('description')).value = present.description ?? '';
-    submit.textContent = 'Save changes';
-    /** @type {HTMLInputElement} */ (form.elements.namedItem('name')).focus();
+    nameInput.value = '';
+    notesInput.value = '';
+    showPackageChoice();
+    nameInput.focus();
   }
 
-  onSubmit(form, async ({ presentId, receiverUid, name, cloakedName, description }) => {
-    if (presentId) {
-      await api(asActor(`/api/presents/${encodeURIComponent(presentId)}`), {
+  /** @param {PresentView} present @param {GiftView} gift */
+  function editGift(present, gift) {
+    editingPresent.value = present.id;
+    editingGift.value = gift.id;
+    receiver.value = present.receiverUid;
+    receiver.disabled = true;
+    nameInput.value = gift.name;
+    notesInput.value = gift.description;
+    cloakInput.value = present.cloakedName || shapeName();
+    showPackageChoice();
+    nameInput.focus();
+  }
+
+  const cards = mine.map((present) => {
+    const gifts = (present.gifts ?? []).map((gift) => {
+      const edit = h('button', { type: 'button', class: 'secondary button--small' }, 'Edit');
+      edit.addEventListener('click', () => editGift(present, gift));
+      const remove = h('button', { type: 'button', class: 'secondary button--small' }, 'Remove');
+      remove.addEventListener('click', () =>
+        withBusy(remove, async () => {
+          const last = (present.gifts ?? []).length === 1;
+          const question = last
+            ? `Remove “${gift.name}”? It’s the only gift in this package, so the package goes too.`
+            : `Remove “${gift.name}” from this package?`;
+          if (!(await confirmDialog(question, { confirmLabel: 'Remove', danger: true }))) return;
+          await api(asActor(giftPhotoPath(present, gift).replace(/\/photo$/, '')), { method: 'DELETE' });
+          await load();
+        }),
+      );
+      return h(
+        'li',
+        { class: 'gift-item' },
+        h('h4', null, gift.name),
+        gift.fromFramblywish ? h('p', { class: 'muted' }, 'Brought over from Framblywish') : null,
+        gift.description ? h('p', { class: 'muted' }, gift.description) : null,
+        slot(giftPhotoPath(present, gift), gift.photo, {
+          label: 'The gift',
+          editable: true,
+          hint: 'Only you see this until it’s unwrapped.',
+        }),
+        h('div', { class: 'present-card__actions' }, edit, remove),
+      );
+    });
+    const another = h('button', { type: 'button', class: 'secondary button--small' }, 'Add another gift');
+    another.addEventListener('click', () => addTo(present));
+    return h(
+      'article',
+      { class: 'present-card' },
+      h('h3', null, `For ${nameOf(present.receiverUid)}`),
+      h('p', null, 'Cloaked as ', h('em', null, present.cloakedName || '(no cloaked name)')),
+      h('ul', { class: 'gift-items' }, gifts),
+      photoRow(present, [
+        [
+          'wrapped',
+          { editable: true, hint: 'One package: they’ll see this while guessing, so they know which one it is.' },
+        ],
+      ]),
+      h('div', { class: 'present-card__actions' }, another),
+    );
+  });
+
+  onSubmit(form, async ({ presentId, giftId, receiverUid, name, cloakedName, description }) => {
+    if (presentId && giftId) {
+      const present = mine.find((p) => p.id === presentId);
+      await api(asActor(`/api/presents/${encodeURIComponent(presentId)}/gifts/${encodeURIComponent(giftId)}`), {
         method: 'PATCH',
-        body: { name, cloakedName, description },
+        body: { name, description },
       });
+      if (present && cloakedName !== present.cloakedName) {
+        await api(asActor(`/api/presents/${encodeURIComponent(presentId)}`), {
+          method: 'PATCH',
+          body: { cloakedName },
+        });
+      }
       announce('Gift updated.');
     } else {
+      const existing = packageFor(receiverUid);
       await api(asActor(`${roundPath}/presents`), {
         method: 'POST',
-        body: { receiverUid, name, cloakedName, description },
+        body: { receiverUid, name, cloakedName: existing ? '' : cloakedName, description },
       });
-      announce(`Gift for ${nameOf(receiverUid)} is wrapped.`);
+      announce(
+        existing ? `Added to your package for ${nameOf(receiverUid)}.` : `Gift for ${nameOf(receiverUid)} is wrapped.`,
+      );
     }
     await load();
   });
@@ -312,6 +413,11 @@ function givingSection() {
     'section',
     { 'aria-labelledby': 'giving-heading' },
     h('h2', { id: 'giving-heading' }, 'Your gifts'),
+    h(
+      'p',
+      { class: 'muted' },
+      'You wrap one package for each person. If you give someone more than one thing, they all go in the same package.',
+    ),
     cards.length ? h('div', { class: 'present-grid' }, cards) : emptyState('You haven’t added any gifts yet.'),
     view.round.linkedToFramblywish && !view.me.actingAsGuest ? framblywishButton() : null,
     h('div', { class: 'panel' }, h('h3', null, 'Add a gift'), form),
@@ -328,15 +434,18 @@ function guessingSection() {
     const card = h('article', { class: 'present-card' }, h('h3', null, present.cloakedName || 'A mystery package'));
     if (present.revealed) {
       card.append(
-        photoRow(present, [
-          ['gift', { label: `${nameOf(present.giverUid)}’s photo` }],
-          ['wrapped', {}],
-          ['unwrapped', { label: 'Your photo', editable: true }],
-        ]) ?? '',
+        photoRow(
+          present,
+          [
+            ['wrapped', {}],
+            ['unwrapped', { label: 'Your photo', editable: true }],
+          ],
+          { gifts: true },
+        ) ?? '',
         h(
           'div',
           { class: 'present-card__reveal' },
-          h('p', null, h('strong', null, present.name ?? ''), present.description ? ` — ${present.description}` : ''),
+          giftList(present),
           h('p', null, `From ${nameOf(present.giverUid)}.`),
           h(
             'p',
@@ -379,7 +488,7 @@ function guessingSection() {
     reveal.addEventListener('click', () =>
       withBusy(reveal, async () => {
         const warning = present.guessUid
-          ? 'Unwrap this gift? Your guess will be locked in.'
+          ? 'Unwrap this package? Your guess will be locked in.'
           : 'Unwrap without a guess? You won’t be able to guess afterwards.';
         if (!(await confirmDialog(warning, { confirmLabel: 'Unwrap it' }))) return;
         await api(asActor(`/api/presents/${encodeURIComponent(present.id)}/reveal`), { method: 'POST' });
@@ -413,7 +522,7 @@ function myGiftsSection() {
     { 'aria-labelledby': 'my-gifts-heading' },
     h('h2', { id: 'my-gifts-heading' }, 'Gifts you gave'),
     table(
-      ['For', 'Gift', 'Cloaked name', 'Their guess', 'Photos'],
+      ['For', 'Gifts', 'Cloaked name', 'Their guess', 'Photos'],
       mine.map((p) =>
         h(
           'tr',
@@ -428,11 +537,10 @@ function myGiftsSection() {
             photoRow(
               p,
               [
-                ['gift', {}],
                 ['wrapped', {}],
                 ['unwrapped', { label: `${nameOf(p.receiverUid)}’s photo` }],
               ],
-              { small: true },
+              { small: true, gifts: true },
             ) ?? '—',
           ),
         ),
@@ -465,11 +573,10 @@ function revealSection() {
         photoRow(
           p,
           [
-            ['gift', { label: `${nameOf(p.giverUid)}’s photo` }],
             ['wrapped', {}],
             ['unwrapped', { label: `${nameOf(p.receiverUid)}’s photo` }],
           ],
-          { small: true },
+          { small: true, gifts: true },
         ) ?? '—',
       ),
     ),
@@ -479,7 +586,7 @@ function revealSection() {
     { 'aria-labelledby': 'reveal-heading' },
     h('h2', { id: 'reveal-heading' }, 'Every gift, unwrapped'),
     rows.length
-      ? table(['From', 'To', 'Gift', 'Cloaked name', 'Guess', 'Result', 'Photos'], rows, 'All gifts')
+      ? table(['From', 'To', 'Gifts', 'Cloaked name', 'Guess', 'Result', 'Photos'], rows, 'All gifts')
       : emptyState('No gifts were given in this round.'),
     reportSection(),
   );
@@ -535,8 +642,8 @@ function progressSection() {
   const { totals, people } = view.progress;
   const summary =
     stage === 'giving'
-      ? `${totals.presents} ${totals.presents === 1 ? 'gift' : 'gifts'} wrapped so far.`
-      : `${totals.presents} ${totals.presents === 1 ? 'gift' : 'gifts'} · ${totals.guessed} guessed · ${totals.revealed} unwrapped.`;
+      ? `${totals.presents} ${totals.presents === 1 ? 'package' : 'packages'} wrapped so far.`
+      : `${totals.presents} ${totals.presents === 1 ? 'package' : 'packages'} · ${totals.guessed} guessed · ${totals.revealed} unwrapped.`;
   // Before the reveal the server only sends counts that can't be matched up.
   const rows = people.map((p) =>
     h(
@@ -554,7 +661,7 @@ function progressSection() {
     h('p', null, summary),
     stage === 'guessing'
       ? h('p', { class: 'muted' }, 'Who gave what stays hidden until the reveal.')
-      : table(stage === 'giving' ? ['Name', 'Gifts wrapped'] : ['Name', 'Gave', 'Received'], rows, 'Round progress'),
+      : table(stage === 'giving' ? ['Name', 'Packages wrapped'] : ['Name', 'Gave', 'Received'], rows, 'Round progress'),
   );
 }
 
@@ -577,17 +684,24 @@ function framblywishButton() {
 async function importGifts({ saySo = false } = {}) {
   if (view.round.stage !== 'giving' || view.me.actingAsGuest) return;
   try {
-    /** @type {{ added: number, updated: number }} */
-    const { added, updated } = await api(`${roundPath}/import`, { method: 'POST', body: {} });
-    if (!added && !updated) {
+    /** @type {{ added: number, updated: number, merged: number }} */
+    const { added, updated, merged } = await api(`${roundPath}/import`, { method: 'POST', body: {} });
+    if (!added && !updated && !merged) {
       if (saySo) announce('Your gifts are up to date with Framblywish.');
       return;
     }
     await load();
     announce(
-      added
-        ? `${added} ${added === 1 ? 'gift' : 'gifts'} brought over from Framblywish. Each one is cloaked as three random shapes; edit it to change that.`
-        : 'Gifts updated from Framblywish.',
+      [
+        added
+          ? `${added} ${added === 1 ? 'gift' : 'gifts'} brought over from Framblywish. Gifts for the same person share one package, cloaked as three random shapes; edit a gift to change that.`
+          : updated
+            ? 'Gifts updated from Framblywish.'
+            : '',
+        merged ? 'Your gifts for the same person are now in one package.' : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
     );
   } catch (error) {
     announceError(error);

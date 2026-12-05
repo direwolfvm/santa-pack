@@ -3,7 +3,7 @@ import { h, replace } from '../lib/dom.js';
 import { renderShell, showNavIfSignedIn } from '../lib/shell.js';
 import { announce, emptyState, stageBadge, table } from '../lib/ui.js';
 import { freshShapeName } from '../../../server/game/shapes.js';
-import { projectPresent, roundProgress, roundReport } from '../../../server/game/rules.js';
+import { giftSummary, projectPresent, roundProgress, roundReport } from '../../../server/game/rules.js';
 import { SAMPLE_PLAYERS, SAMPLE_ROUNDS } from '../../../server/sample/family.js';
 
 // A public tour of the example family, for visitors without an account. It
@@ -18,10 +18,11 @@ import { SAMPLE_PLAYERS, SAMPLE_ROUNDS } from '../../../server/sample/family.js'
  * @typedef {{
  *   id: string, receiverUid: string, cloakedName: string, guessUid: string | null, revealed: boolean,
  *   photos?: Partial<Record<PhotoKind, string>>,
- *   giverUid?: string | null, name?: string, description?: string, correct?: boolean | null,
+ *   giverUid?: string | null, name?: string, correct?: boolean | null,
+ *   gifts?: { id: string, name: string, description: string, photo: string | null }[],
  * }} Shown
- *   A present as projectPresent lets this viewer see it: the giver, name and
- *   description are there only when they may be.
+ *   A package as projectPresent lets this viewer see it: the giver and the
+ *   gifts inside are there only when they may be.
  */
 
 /** @type {Record<string, string>} */
@@ -34,7 +35,7 @@ const inSentence = (uid) => (uid === 'you' ? 'you' : nameOf(uid));
 
 const TIPS = /** @type {Record<Stage, string>} */ ({
   giving:
-    'While giving, each person sees only the gifts they’re giving. Everyone else sees how many gifts each person has wrapped, never what or for whom.',
+    'While giving, each person sees only the gifts they’re giving: one wrapped package for each person, with one gift or a few inside. Everyone else sees how many packages each person has wrapped, never what or for whom.',
   guessing:
     'Each gift shows only its three shapes and a photo of it wrapped. Guess who gave it, then unwrap it to find out. The giver sees your guess only once you’ve unwrapped it.',
   complete:
@@ -46,13 +47,14 @@ function freshRounds() {
   return SAMPLE_ROUNDS.map((sample, r) => {
     /** @type {string[]} */
     const taken = [];
-    /** @type {Record<string, Partial<Record<PhotoKind, string>>>} */
+    /** Photo files by present, then by package photo kind or gift id. @type {Record<string, Record<string, string>>} */
     const files = {};
     const presents = sample.gifts.map((gift, i) => {
       const id = `r${r}-g${i}`;
       const cloakedName = freshShapeName(taken);
       taken.push(cloakedName);
-      files[id] = gift.photos ?? {};
+      const { gift: giftFile, ...packageFiles } = gift.photos ?? {};
+      files[id] = { ...packageFiles, ...(giftFile ? { main: giftFile } : {}) };
       /** @type {Present} */
       const present = {
         id,
@@ -60,12 +62,24 @@ function freshRounds() {
         familyId: 'example',
         giverUid: gift.from,
         receiverUid: gift.to,
-        name: gift.name,
-        description: gift.description ?? '',
+        gifts: [
+          {
+            id: 'main',
+            name: gift.name,
+            description: gift.description ?? '',
+            photo: giftFile ? { at: 'sample', path: giftFile } : null,
+          },
+          ...(gift.extras ?? []).map((extra, x) => ({
+            id: `x${x}`,
+            name: extra.name,
+            description: extra.description ?? '',
+            photo: null,
+          })),
+        ],
         cloakedName,
         guessUid: gift.guess ?? null,
         revealedAt: gift.revealed ? 'before' : null,
-        photos: Object.fromEntries(Object.keys(gift.photos ?? {}).map((kind) => [kind, 'sample'])),
+        photos: Object.fromEntries(Object.keys(packageFiles).map((kind) => [kind, 'sample'])),
       };
       return present;
     });
@@ -86,25 +100,39 @@ const shell = renderShell({
 document.title = 'Take a tour · Santa Pack';
 
 /**
- * Photos of a present this viewer may see.
+ * Photos of a package this viewer may see: with 'gift', a photo of each gift
+ * inside that has one, captioned with its name.
  * @param {string} roundId @param {Shown} shown
  * @param {Array<[PhotoKind, string]>} slots kind and caption
  * @param {{ small?: boolean }} [options]
  */
 function photoRow(roundId, shown, slots, { small = false } = {}) {
   const files = rounds.find((r) => r.id === roundId)?.files[shown.id] ?? {};
-  const figures = slots
-    .filter(([kind]) => shown.photos?.[kind] && files[kind])
-    .map(([kind, label]) =>
-      h(
-        'figure',
-        { class: small ? 'photo-slot photo-slot--small' : 'photo-slot' },
-        h('img', { class: 'photo-slot__image', src: `/sample-photos/${files[kind]}.jpg`, alt: label, loading: 'lazy' }),
-        h('figcaption', null, label),
-      ),
+  /** @param {string} file @param {string} label */
+  const figure = (file, label) =>
+    h(
+      'figure',
+      { class: small ? 'photo-slot photo-slot--small' : 'photo-slot' },
+      h('img', { class: 'photo-slot__image', src: `/sample-photos/${file}.jpg`, alt: label, loading: 'lazy' }),
+      h('figcaption', null, label),
     );
+  const figures = slots.flatMap(([kind, label]) =>
+    kind === 'gift'
+      ? (shown.gifts ?? []).filter((g) => g.photo && files[g.id]).map((g) => figure(files[g.id], g.name))
+      : shown.photos?.[kind] && files[kind]
+        ? [figure(files[kind], label)]
+        : [],
+  );
   return figures.length ? h('div', { class: small ? 'photo-row photo-row--small' : 'photo-row' }, figures) : null;
 }
+
+/** What's inside a package. @param {Shown} p */
+const giftList = (p) =>
+  h(
+    'ul',
+    { class: 'gift-list' },
+    (p.gifts ?? []).map((g) => h('li', null, h('strong', null, g.name), g.description ? ` — ${g.description}` : '')),
+  );
 
 function render() {
   const round = rounds[roundIndex];
@@ -214,9 +242,9 @@ function givingView(round, shown) {
               h(
                 'article',
                 { class: 'present-card' },
-                h('h4', null, p.cloakedName),
-                h('p', null, h('strong', null, p.name ?? ''), ` for ${nameOf(p.receiverUid)}`),
-                p.description ? h('p', { class: 'muted' }, p.description) : null,
+                h('h4', null, `For ${nameOf(p.receiverUid)}`),
+                h('p', null, 'Cloaked as ', h('em', null, p.cloakedName)),
+                giftList(p),
                 photoRow(round.id, p, [
                   ['gift', 'The gift'],
                   ['wrapped', 'Wrapped'],
@@ -231,7 +259,7 @@ function givingView(round, shown) {
       { 'aria-labelledby': 'progress-heading' },
       h('h3', { id: 'progress-heading' }, 'Round progress'),
       table(
-        ['Name', 'Gifts wrapped'],
+        ['Name', 'Packages wrapped'],
         progress.people.map((p) => h('tr', null, h('td', null, nameOf(p.uid)), h('td', null, String(p.giving)))),
         'Round progress',
       ),
@@ -252,13 +280,13 @@ function guessingView(round, shown) {
     if (p.revealed) {
       card.append(
         photoRow(round.id, p, [
-          ['gift', `${nameOf(p.giverUid)}’s photo`],
+          ['gift', ''],
           ['wrapped', 'Wrapped'],
         ]) ?? '',
         h(
           'div',
           { class: 'present-card__reveal' },
-          h('p', null, h('strong', null, p.name ?? ''), p.description ? ` — ${p.description}` : ''),
+          giftList(p),
           h('p', null, `From ${nameOf(p.giverUid)}.`),
           h(
             'p',
@@ -287,7 +315,7 @@ function guessingView(round, shown) {
       present.revealedAt = 'now';
       render();
       announce(
-        `It’s ${present.name}, from ${nameOf(present.giverUid)}. ${
+        `It’s ${giftSummary(present.gifts)}, from ${nameOf(present.giverUid)}. ${
           !present.guessUid ? 'No guess.' : present.guessUid === present.giverUid ? 'Guessed right!' : 'Fooled!'
         }`,
       );
@@ -317,7 +345,7 @@ function guessingView(round, shown) {
           { 'aria-labelledby': 'gave-heading' },
           h('h3', { id: 'gave-heading' }, viewer === 'you' ? 'Gifts you gave' : `Gifts ${nameOf(viewer)} gave`),
           table(
-            ['For', 'Gift', 'Shapes', 'Their guess', 'Photos'],
+            ['For', 'Gifts', 'Shapes', 'Their guess', 'Photos'],
             gave.map((p) =>
               h(
                 'tr',
@@ -387,7 +415,7 @@ function completeView(round, shown) {
       { 'aria-labelledby': 'all-heading' },
       h('h3', { id: 'all-heading' }, 'Every gift, unwrapped'),
       table(
-        ['From', 'To', 'Gift', 'Shapes', 'Guess', 'Result', 'Photos'],
+        ['From', 'To', 'Gifts', 'Shapes', 'Guess', 'Result', 'Photos'],
         shown.map((p) =>
           h(
             'tr',
