@@ -1,5 +1,6 @@
 import '../styles.css';
 import { api } from '../lib/api.js';
+import { assistantChat } from '../lib/assistant-chat.js';
 import { h, param, replace } from '../lib/dom.js';
 import { renderShell, requireSignedIn, showPageError } from '../lib/shell.js';
 import { typeahead } from '../lib/typeahead.js';
@@ -29,7 +30,7 @@ import { announce, confirmDialog, emptyState, stageBadge, table, withBusy } from
  * }} RecPresent
  * @typedef {{
  *   round: { id: string, familyId: string, familyName: string, name: string, stage: Stage },
- *   members: Member[], order: string[], presents: RecPresent[], me: { seesNames: boolean },
+ *   members: Member[], order: string[], presents: RecPresent[], me: { seesNames: boolean, assistant: boolean },
  * }} Recording
  * @typedef {'opening' | 'reveal'} Step
  */
@@ -116,6 +117,34 @@ async function load() {
   render();
 }
 
+/** Where the recording forms are drawn: the page, or the column beside the assistant. */
+let mount = shell.body;
+/** @type {ReturnType<typeof assistantChat> | null} */
+let chat = null;
+
+/** The assistant sits beside the forms, and stays as they are redrawn. */
+function showAssistant() {
+  chat = assistantChat({
+    where: () => ({ roundId }),
+    onChange: async (reply) => {
+      // It started another round: carry on there.
+      if (reply?.roundId && reply.roundId !== roundId) {
+        window.location.assign(`/record.html?id=${encodeURIComponent(reply.roundId)}`);
+        return;
+      }
+      await load();
+    },
+    hint: 'Type what happens as it happens, and I’ll record it. For example:',
+    examples: [
+      'Sarah has unwrapped a bird house',
+      'Sarah guessed the bird house is from Dave, but it’s from Steve',
+      'Undo the last one',
+    ],
+  });
+  mount = h('div', { class: 'record-layout__main' });
+  replace(shell.body, h('div', { class: 'record-layout' }, mount, chat.element));
+}
+
 function render() {
   const { round } = rec;
   shell.title.textContent = `Recording ${round.name}`;
@@ -135,9 +164,12 @@ function render() {
   else {
     sections.push(stepPicker(), step === 'opening' ? openingSection() : revealSection());
   }
-  replace(shell.body, ...sections);
+  if (rec.me.assistant && !chat) showAssistant();
+  // Someone typing to the assistant keeps their place.
+  const chatting = chat?.element.contains(document.activeElement);
+  replace(mount, ...sections);
   // Ready to type straight away.
-  /** @type {HTMLElement | null} */ (shell.body.querySelector('[data-autofocus]'))?.focus();
+  if (!chatting) /** @type {HTMLElement | null} */ (mount.querySelector('[data-autofocus]'))?.focus();
 }
 
 function notYet() {

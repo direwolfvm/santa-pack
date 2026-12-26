@@ -14,6 +14,8 @@ import {
   STAGES,
 } from '../game/rules.js';
 import { planImport } from '../game/packages.js';
+import { matchGift, sameGift } from '../game/match.js';
+import { MAX_TURN_LENGTH, MAX_TURNS } from '../assistant/assistant.js';
 import { buildSampleFamily } from '../sample/build.js';
 import { framblyGuestUid } from './framblywish.js';
 import { giftPhotoPath, photoPrefix, sniffImage } from './photos.js';
@@ -85,6 +87,15 @@ const schemas = {
     .partial()
     .refine((value) => Object.keys(value).length > 0, 'Nothing to change.'),
   recordReveal: z.object({ giverUid: id.optional(), guessUid: id.nullable().optional() }),
+  assistant: z.object({
+    familyId: id.optional(),
+    roundId: id.optional(),
+    turns: z
+      .array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().trim().min(1).max(MAX_TURN_LENGTH) }))
+      .min(1)
+      .max(MAX_TURNS)
+      .refine((turns) => turns.at(-1)?.role === 'user', 'The last message must be yours.'),
+  }),
   addMember: z.object({ uid: id, familyRole: z.enum(['member', 'manager']).default('member') }),
 };
 
@@ -104,12 +115,13 @@ const viewerOf = (res) => {
  *   store: Store,
  *   photos: import('./photos.js').PhotoStore,
  *   framblywish?: import('./framblywish.js').Framblywish,
+ *   assistant?: import('../assistant/assistant.js').Assistant,
  *   sampleFamily?: boolean,
  *   requireUser: import('express').RequestHandler,
  *   requireAdmin: import('express').RequestHandler,
  * }} deps
  */
-export function createApi({ store, photos, framblywish, sampleFamily = false, requireUser, requireAdmin }) {
+export function createApi({ store, photos, framblywish, assistant, sampleFamily = false, requireUser, requireAdmin }) {
   const api = Router();
 
   /**
@@ -174,6 +186,66 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
     return { uid: guestUid, isAdmin: false, guest: true };
   }
 
+  // Setting up a family and its rounds. Each step is a function of the
+  // signed-in user, shared by the routes below and the chat assistant.
+  const setup = {
+    /**
+     * Site admins only. With `join`, the admin is also in it, as a manager.
+     * @param {User} user @param {string} familyName @param {{ join?: boolean }} [options]
+     */
+    async createFamily(user, familyName, { join = false } = {}) {
+      if (user.role !== 'admin') throw new HttpError(403, 'Only site admins can start a family.');
+      const family = await store.createFamily(familyName);
+      if (join) await store.addMember(family.id, user.uid, 'manager');
+      await store.audit(user.uid, 'family.create', { familyId: family.id });
+      return family;
+    },
+
+    /** A player without an account. @param {User} user @param {string} familyId @param {string} displayName */
+    async addGuest(user, familyId, displayName) {
+      const { family } = await familyAccess(familyId, user, { manager: true });
+      const guest = await store.addGuest(family.id, displayName);
+      await store.audit(user.uid, 'member.guest', { familyId: family.id, uid: guest.uid });
+      return { uid: guest.uid, displayName, guest: true };
+    },
+
+    /**
+     * @param {User} user @param {string} familyId @param {string} roundName
+     * @param {import('../game/rules.js').Stage} [stage] 'guessing' for a round recorded as it's opened.
+     */
+    async startRound(user, familyId, roundName, stage = 'giving') {
+      const { family } = await familyAccess(familyId, user, { manager: true });
+      return store.createRound(family.id, roundName, stage);
+    },
+
+    /** @param {User} user @param {string} roundId @param {import('../game/rules.js').Stage} stage */
+    async moveStage(user, roundId, stage) {
+      const { round } = await roundAccess(roundId, user, { manager: true });
+      const updated = await store.setRoundStage(
+        round.id,
+        (current) => {
+          if (!canMoveStage(current.stage, stage)) {
+            throw new HttpError(409, `A round can't go from ${current.stage} to ${stage}.`);
+          }
+        },
+        stage,
+      );
+      await store.audit(user.uid, 'round.stage', { roundId: round.id, from: round.stage, to: stage });
+      return updated;
+    },
+
+    /** A family's people and rounds, for its managers. @param {User} user @param {string} familyId */
+    async view(user, familyId) {
+      const { family } = await familyAccess(familyId, user, { manager: true });
+      const [all, rounds] = await Promise.all([store.listMemberships(family.id), store.listRounds(family.id)]);
+      return {
+        family: { id: family.id, name: family.name, sample: Boolean(family.sample) },
+        members: (await describeMembers(all)).filter((p) => p.status === 'member'),
+        rounds: rounds.map((r) => ({ id: r.id, name: r.name, stage: r.stage })),
+      };
+    },
+  };
+
   api.use(requireUser);
 
   // Durable per-user write limit, shared across Cloud Run instances.
@@ -210,6 +282,8 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
     );
     res.json({
       user: { uid: user.uid, email: user.email, displayName: user.displayName, role: user.role },
+      // Recording by chat is switched on here (it still needs a family you manage).
+      assistant: Boolean(assistant),
       families: families.filter((f) => f.name),
     });
   });
@@ -244,7 +318,11 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
         ...(isManager && !family.sample ? { joinCode: family.joinCode } : {}),
       },
       framblywish: { available: Boolean(framblywish) && !family.sample, linkedTo: family.framblywish?.name ?? null },
-      me: { isManager, familyRole: membership?.familyRole ?? null },
+      me: {
+        isManager,
+        familyRole: membership?.familyRole ?? null,
+        assistant: Boolean(assistant) && isManager && !family.sample,
+      },
       members: people.filter((p) => p.status === 'member'),
       pending: isManager ? people.filter((p) => p.status === 'pending') : [],
       rounds: rounds.map((r) => ({ id: r.id, name: r.name, stage: r.stage, createdAt: r.createdAt })),
@@ -253,9 +331,7 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
 
   api.post('/families', requireAdmin, async (req, res) => {
     const { name: familyName } = schemas.name.parse(req.body);
-    const family = await store.createFamily(familyName);
-    await store.audit(currentUser(res).uid, 'family.create', { familyId: family.id });
-    res.status(201).json(family);
+    res.status(201).json(await setup.createFamily(currentUser(res), familyName));
   });
 
   api.delete('/families/:familyId', requireAdmin, async (req, res) => {
@@ -282,11 +358,8 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
   });
 
   api.post('/families/:familyId/guests', async (req, res) => {
-    const { family } = await familyAccess(param(req, 'familyId'), currentUser(res), { manager: true });
     const { displayName } = schemas.guest.parse(req.body);
-    const guest = await store.addGuest(family.id, displayName);
-    await store.audit(currentUser(res).uid, 'member.guest', { familyId: family.id, uid: guest.uid });
-    res.status(201).json({ uid: guest.uid, displayName, guest: true });
+    res.status(201).json(await setup.addGuest(currentUser(res), param(req, 'familyId'), displayName));
   });
 
   api.patch('/families/:familyId/members/:uid', async (req, res) => {
@@ -394,9 +467,8 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
   // ---- rounds ----
 
   api.post('/families/:familyId/rounds', async (req, res) => {
-    const { family } = await familyAccess(param(req, 'familyId'), currentUser(res), { manager: true });
     const { name: roundName } = schemas.name.parse(req.body);
-    res.status(201).json(await store.createRound(family.id, roundName));
+    res.status(201).json(await setup.startRound(currentUser(res), param(req, 'familyId'), roundName));
   });
 
   api.get('/rounds/:roundId', async (req, res) => {
@@ -432,19 +504,8 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
   });
 
   api.patch('/rounds/:roundId', async (req, res) => {
-    const { round } = await roundAccess(param(req, 'roundId'), currentUser(res), { manager: true });
     const { stage } = schemas.stage.parse(req.body);
-    const updated = await store.setRoundStage(
-      round.id,
-      (current) => {
-        if (!canMoveStage(current.stage, stage)) {
-          throw new HttpError(409, `A round can't go from ${current.stage} to ${stage}.`);
-        }
-      },
-      stage,
-    );
-    await store.audit(currentUser(res).uid, 'round.stage', { roundId: round.id, from: round.stage, to: stage });
-    res.json(updated);
+    res.json(await setup.moveStage(currentUser(res), param(req, 'roundId'), stage));
   });
 
   api.delete('/rounds/:roundId', requireAdmin, async (req, res) => {
@@ -604,6 +665,9 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
   // opened (matched to one in the app, or added on the spot), the guess, and
   // then the giver as each one is revealed. Givers stay out of the responses
   // until the reveal (projectForRecorder), so the recorder can play along.
+  //
+  // Each step is a function of the signed-in user, so the routes below and the
+  // chat assistant (server/assistant/) record through the same checks.
 
   /**
    * The order people usually open in: this round's so far, then the family's
@@ -635,25 +699,25 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
     }
   }
 
-  /** The recorder: always a manager of the family, checked before this is used. @param {Response} res */
-  const recorderOf = (res) => ({ ...viewerOf(res), isManager: true });
+  /** The recorder: always a manager of the family, checked before this is used. @param {User} user */
+  const recorderOf = (user) => ({ uid: user.uid, isAdmin: user.role === 'admin', isManager: true });
 
-  /** @param {Response} res @param {string} presentId */
-  async function recordedPresent(res, presentId) {
+  /** @param {User} user @param {string} presentId */
+  async function recordedPresent(user, presentId) {
     const present = await store.getPresent(presentId);
     if (!present) throw new HttpError(404, 'That present was not found.');
-    await familyAccess(present.familyId, currentUser(res), { manager: true });
+    await familyAccess(present.familyId, user, { manager: true });
     return present;
   }
 
   /**
    * Change a present for the recorder and return what the recorder sees. The
    * rules are checked again in the transaction.
-   * @param {Response} res @param {string} presentId
+   * @param {User} user @param {string} presentId
    * @param {(present: import('../game/rules.js').Present) => Partial<import('../game/rules.js').Present>} patch
    */
-  async function recordChange(res, presentId, patch) {
-    const viewer = recorderOf(res);
+  async function recordChange(user, presentId, patch) {
+    const viewer = recorderOf(user);
     const { present } = await store.updatePresent(presentId, (current, currentRound) => {
       const refusal = presentActionError('record', current, currentRound.stage, viewer);
       if (refusal) throw new HttpError(currentRound.stage === 'guessing' ? 403 : 409, refusal);
@@ -662,135 +726,224 @@ export function createApi({ store, photos, framblywish, sampleFamily = false, re
     return projectForRecorder(present, viewer);
   }
 
-  api.get('/rounds/:roundId/recording', async (req, res) => {
-    const { round, family } = await roundAccess(param(req, 'roundId'), currentUser(res), { manager: true });
-    const viewer = recorderOf(res);
-    const [presents, memberships] = await Promise.all([store.listPresents(round.id), store.listMemberships(family.id)]);
-    const members = (await describeMembers(memberships)).filter((m) => m.status === 'member');
-    res.json({
-      round: { id: round.id, familyId: family.id, familyName: family.name, name: round.name, stage: round.stage },
-      members,
-      order: await openingOrder(
-        round,
-        presents,
-        members.map((m) => m.uid),
-      ),
-      me: { seesNames: viewer.isAdmin },
-      presents: presents.map((p) => projectForRecorder(p, viewer)),
-    });
-  });
+  const recording = {
+    /** Everything the recording screen shows. @param {User} user @param {string} roundId */
+    async view(user, roundId) {
+      const { round, family } = await roundAccess(roundId, user, { manager: true });
+      const viewer = recorderOf(user);
+      const [presents, memberships] = await Promise.all([
+        store.listPresents(round.id),
+        store.listMemberships(family.id),
+      ]);
+      const members = (await describeMembers(memberships)).filter((m) => m.status === 'member');
+      return {
+        round: { id: round.id, familyId: family.id, familyName: family.name, name: round.name, stage: round.stage },
+        members,
+        order: await openingOrder(
+          round,
+          presents,
+          members.map((m) => m.uid),
+        ),
+        me: { seesNames: viewer.isAdmin, assistant: Boolean(assistant) && !family.sample },
+        presents: presents.map((p) => projectForRecorder(p, viewer)),
+      };
+    },
 
-  // Someone opened a present: one already in the app, or a new one by name.
-  api.post('/rounds/:roundId/recording/opened', async (req, res) => {
-    const { round, family } = await roundAccess(param(req, 'roundId'), currentUser(res), { manager: true });
-    const input = schemas.recordOpened.parse(req.body);
-    await requireMember(family.id, input.receiverUid);
-    if (input.guessUid) {
-      if (input.guessUid === input.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
-      await requireMember(family.id, input.guessUid);
-    }
-    const openedAt = new Date().toISOString();
-    if (input.presentId) {
-      const updated = await recordChange(res, input.presentId, (current) => {
-        if (current.roundId !== round.id || current.receiverUid !== input.receiverUid) {
-          throw new HttpError(400, 'That gift isn’t for them in this round.');
+    /**
+     * Someone opened a present: one already in the app, or a new one by name.
+     * With `match`, a name is first looked for among their unopened gifts in
+     * the app (what they called it out loud against what the giver typed).
+     * @param {User} user @param {string} roundId
+     * @param {{ receiverUid: string, presentId?: string, name?: string, guessUid?: string | null }} input
+     * @param {{ match?: boolean }} [options]
+     * @returns {Promise<{ created: boolean, present: ReturnType<typeof projectForRecorder> }>}
+     */
+    async opened(user, roundId, input, { match = false } = {}) {
+      const { round, family } = await roundAccess(roundId, user, { manager: true });
+      await requireMember(family.id, input.receiverUid);
+      if (input.guessUid) {
+        if (input.guessUid === input.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
+        await requireMember(family.id, input.guessUid);
+      }
+      let presentId = input.presentId;
+      if (!presentId && match && input.name) {
+        const unopened = (await store.listPresents(round.id)).filter(
+          (p) => p.receiverUid === input.receiverUid && !p.openedAt && !p.revealedAt && !p.recorded,
+        );
+        // By what it is, or by the shapes on its wrapping.
+        const said = input.name;
+        const found = [
+          ...new Set([...matchGift(said, unopened), ...unopened.filter((p) => sameGift(said, p.cloakedName))]),
+        ];
+        if (found.length > 1) {
+          throw new HttpError(
+            409,
+            `More than one of their gifts in the app could be that. Which one, by its shapes: ${found.map((p) => p.cloakedName).join(', ')}?`,
+          );
         }
-        return {
-          openedAt: current.openedAt ?? openedAt,
-          ...(input.guessUid !== undefined ? { guessUid: input.guessUid } : {}),
-        };
-      });
-      await store.audit(currentUser(res).uid, 'present.record-open', { presentId: input.presentId });
-      res.json(updated);
-      return;
-    }
-    /** @type {Omit<import('../game/rules.js').Present, 'id'>} */
-    const present = {
-      roundId: round.id,
-      familyId: family.id,
-      giverUid: null,
-      receiverUid: input.receiverUid,
-      gifts: [{ id: newGiftId(), name: /** @type {string} */ (input.name), description: '', photo: null }],
-      cloakedName: await roundShapeName(round.id),
-      guessUid: input.guessUid ?? null,
-      revealedAt: null,
-      openedAt,
-      recorded: true,
-    };
-    const refusal = presentActionError('record', { id: '', ...present }, round.stage, recorderOf(res));
-    if (refusal) throw new HttpError(409, refusal);
-    res.status(201).json(projectForRecorder(await store.createPresent(present), recorderOf(res)));
-  });
+        presentId = found[0]?.id;
+      }
+      const openedAt = new Date().toISOString();
+      if (presentId) {
+        const present = await recordChange(user, presentId, (current) => {
+          if (current.roundId !== round.id || current.receiverUid !== input.receiverUid) {
+            throw new HttpError(400, 'That gift isn’t for them in this round.');
+          }
+          return {
+            openedAt: current.openedAt ?? openedAt,
+            ...(input.guessUid !== undefined ? { guessUid: input.guessUid } : {}),
+          };
+        });
+        await store.audit(user.uid, 'present.record-open', { presentId });
+        return { created: false, present };
+      }
+      /** @type {Omit<import('../game/rules.js').Present, 'id'>} */
+      const present = {
+        roundId: round.id,
+        familyId: family.id,
+        giverUid: null,
+        receiverUid: input.receiverUid,
+        gifts: [{ id: newGiftId(), name: /** @type {string} */ (input.name), description: '', photo: null }],
+        cloakedName: await roundShapeName(round.id),
+        guessUid: input.guessUid ?? null,
+        revealedAt: null,
+        openedAt,
+        recorded: true,
+      };
+      const refusal = presentActionError('record', { id: '', ...present }, round.stage, recorderOf(user));
+      if (refusal) throw new HttpError(409, refusal);
+      return { created: true, present: projectForRecorder(await store.createPresent(present), recorderOf(user)) };
+    },
 
-  // Fix the guess, or the name of a present the recorder added.
-  api.patch('/recording/presents/:presentId', async (req, res) => {
-    const edit = schemas.recordEdit.parse(req.body);
-    const present = await recordedPresent(res, param(req, 'presentId'));
-    if (edit.name !== undefined && !present.recorded) {
-      throw new HttpError(403, 'Only the giver can rename a gift they added.');
-    }
-    if (edit.guessUid) {
-      if (edit.guessUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
-      await requireMember(present.familyId, edit.guessUid);
-    }
-    const { name: renamed, ...rest } = edit;
-    res.json(
-      await recordChange(res, present.id, (current) => ({
+    /**
+     * Fix the guess, or the name of a present the recorder added.
+     * @param {User} user @param {string} presentId @param {{ name?: string, guessUid?: string | null }} edit
+     */
+    async edit(user, presentId, edit) {
+      const present = await recordedPresent(user, presentId);
+      if (edit.name !== undefined && !present.recorded) {
+        throw new HttpError(403, 'Only the giver can rename a gift they added.');
+      }
+      if (edit.guessUid) {
+        if (edit.guessUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
+        await requireMember(present.familyId, edit.guessUid);
+      }
+      const { name: renamed, ...rest } = edit;
+      return recordChange(user, present.id, (current) => ({
         ...rest,
         // A present the recorder added holds the one gift they named.
         ...(renamed !== undefined ? { gifts: current.gifts.map((g, i) => (i ? g : { ...g, name: renamed })) } : {}),
-      })),
-    );
+      }));
+    },
+
+    /**
+     * The giver is revealed. For a present the recorder added, they say who it
+     * was from (and can correct it later); otherwise the app knows.
+     * @param {User} user @param {string} presentId @param {{ giverUid?: string, guessUid?: string | null }} input
+     */
+    async reveal(user, presentId, input) {
+      const present = await recordedPresent(user, presentId);
+      const settingGiver = present.recorded && input.giverUid !== undefined;
+      if (settingGiver) {
+        if (input.giverUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
+        await requireMember(present.familyId, /** @type {string} */ (input.giverUid));
+      }
+      if (input.guessUid) {
+        if (input.guessUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
+        await requireMember(present.familyId, input.guessUid);
+      }
+      const now = new Date().toISOString();
+      const revealed = await recordChange(user, present.id, (current) => {
+        const giverUid = settingGiver ? /** @type {string} */ (input.giverUid) : current.giverUid;
+        if (!giverUid) throw new HttpError(400, 'Who was it from?');
+        return {
+          giverUid,
+          revealedAt: current.revealedAt ?? now,
+          openedAt: current.openedAt ?? now,
+          ...(input.guessUid !== undefined ? { guessUid: input.guessUid } : {}),
+        };
+      });
+      await store.audit(user.uid, 'present.record-reveal', { presentId: present.id });
+      return revealed;
+    },
+
+    /**
+     * Undo "opened": a present the recorder added goes away (null); one from
+     * the app goes back to unopened. Not once it's revealed.
+     * @param {User} user @param {string} presentId
+     */
+    async unopened(user, presentId) {
+      const present = await recordedPresent(user, presentId);
+      const viewer = recorderOf(user);
+      if (present.recorded) {
+        await store.deletePresent(present.id, (current, round) => {
+          const refusal = presentActionError('record', current, round.stage, viewer);
+          if (refusal) throw new HttpError(409, refusal);
+          if (current.revealedAt) throw new HttpError(409, 'That present has already been revealed.');
+        });
+        return null;
+      }
+      return recordChange(user, present.id, (current) => {
+        if (current.revealedAt) throw new HttpError(409, 'That present has already been revealed.');
+        return { openedAt: null };
+      });
+    },
+  };
+
+  api.get('/rounds/:roundId/recording', async (req, res) => {
+    res.json(await recording.view(currentUser(res), param(req, 'roundId')));
   });
 
-  // The giver is revealed. For a present the recorder added, they say who it
-  // was from (and can correct it later); otherwise the app knows.
+  api.post('/rounds/:roundId/recording/opened', async (req, res) => {
+    const input = schemas.recordOpened.parse(req.body);
+    const { created, present } = await recording.opened(currentUser(res), param(req, 'roundId'), input);
+    res.status(created ? 201 : 200).json(present);
+  });
+
+  api.patch('/recording/presents/:presentId', async (req, res) => {
+    const edit = schemas.recordEdit.parse(req.body);
+    res.json(await recording.edit(currentUser(res), param(req, 'presentId'), edit));
+  });
+
   api.post('/recording/presents/:presentId/reveal', async (req, res) => {
     const input = schemas.recordReveal.parse(req.body);
-    const present = await recordedPresent(res, param(req, 'presentId'));
-    const settingGiver = present.recorded && input.giverUid !== undefined;
-    if (settingGiver) {
-      if (input.giverUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
-      await requireMember(present.familyId, /** @type {string} */ (input.giverUid));
-    }
-    if (input.guessUid) {
-      if (input.guessUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
-      await requireMember(present.familyId, input.guessUid);
-    }
-    const now = new Date().toISOString();
-    const revealed = await recordChange(res, present.id, (current) => {
-      const giverUid = settingGiver ? /** @type {string} */ (input.giverUid) : current.giverUid;
-      if (!giverUid) throw new HttpError(400, 'Who was it from?');
-      return {
-        giverUid,
-        revealedAt: current.revealedAt ?? now,
-        openedAt: current.openedAt ?? now,
-        ...(input.guessUid !== undefined ? { guessUid: input.guessUid } : {}),
-      };
-    });
-    await store.audit(currentUser(res).uid, 'present.record-reveal', { presentId: present.id });
-    res.json(revealed);
+    res.json(await recording.reveal(currentUser(res), param(req, 'presentId'), input));
   });
 
-  // Undo "opened": a present the recorder added goes away; one from the app
-  // goes back to unopened. Not once it's revealed.
   api.delete('/recording/presents/:presentId/opened', async (req, res) => {
-    const present = await recordedPresent(res, param(req, 'presentId'));
-    const viewer = recorderOf(res);
-    if (present.recorded) {
-      await store.deletePresent(present.id, (current, round) => {
-        const refusal = presentActionError('record', current, round.stage, viewer);
-        if (refusal) throw new HttpError(409, refusal);
-        if (current.revealedAt) throw new HttpError(409, 'That present has already been revealed.');
-      });
-      res.status(204).end();
-      return;
+    const reopened = await recording.unopened(currentUser(res), param(req, 'presentId'));
+    if (reopened) res.json(reopened);
+    else res.status(204).end();
+  });
+
+  // ---- assistant ----
+  // Recording by chat (server/assistant/): for the family's managers and site
+  // admins, like recording itself. Starting a family from nothing is for site
+  // admins, like the button. Not in example families, which everyone has: the
+  // assistant costs money to run, so it's for families an admin set up.
+  api.post('/assistant', async (req, res) => {
+    if (!assistant) throw new HttpError(404, 'The assistant isn’t set up here.');
+    const user = currentUser(res);
+    const input = schemas.assistant.parse(req.body);
+    const familyId = input.roundId
+      ? (await roundAccess(input.roundId, user, { manager: true })).family.id
+      : (input.familyId ?? null);
+    if (familyId) {
+      const { family } = await familyAccess(familyId, user, { manager: true });
+      if (family.sample) throw new HttpError(403, 'The assistant isn’t available in the example family.');
+    } else if (user.role !== 'admin') {
+      throw new HttpError(403, 'Only site admins can start a family.');
     }
-    const reopened = await recordChange(res, present.id, (current) => {
-      if (current.revealedAt) throw new HttpError(409, 'That present has already been revealed.');
-      return { openedAt: null };
-    });
-    res.json(reopened);
+    await store.consumeRateLimit(`assistant:${user.uid}`, 200, 60 * 60_000);
+    res.json(
+      await assistant.chat({
+        user,
+        ops: { recording, setup },
+        familyId,
+        roundId: input.roundId ?? null,
+        turns: input.turns,
+      }),
+    );
   });
 
   // ---- photos ----

@@ -76,6 +76,16 @@ Password reset and email confirmation emails are written and sent by the app, fr
 - `POST /api/auth/reset` (no sign-in; same answer whether or not the account exists; limited per address and per IP) and `POST /api/auth/verify` (a signed-in, unconfirmed user).
 - Without the Mailgun settings, `/api/config` says `ownMail: false` and the browser falls back to Google's emails, whose wording and link address can't be changed. On the emulators, emails are printed to the server log instead.
 
+### Recording assistant
+
+On the recording page, and on `/assistant.html`, a family manager or site admin can type what's happening ("Sarah has unwrapped a bird house") and a language model turns it into records (see [docs/guide.md](docs/guide.md#recording-by-chat)).
+
+- `POST /api/assistant` (`server/firebase/api.js`) checks the person manages the family, then `server/assistant/assistant.js` runs the conversation. The model only chooses tools; each tool runs one of the app's own steps as that person, with the same checks as the buttons. It is told what `projectForRecorder` shows that person and no more, under made-up short ids (`p1`, `g1`), never account ids.
+- The model is OpenAI's chat completions (`server/assistant/openai.js`), called with `fetch`. Settings: `OPENAI_API_KEY` (secret), `OPENAI_MODEL` (default `gpt-5.4-mini`) and `OPENAI_BASE_URL`. Without the key the assistant is off: `/api/me` says `assistant: false` and the pages hide it.
+- **Production:** off until the key is in Secret Manager as `SANTA_PACK_OPENAI_API_KEY`, readable by `santa-pack-runtime`, and `cloudbuild.yaml` mounts it as `OPENAI_API_KEY` next to the Mailgun key. Add the mount only after the secret exists, or the deploy fails.
+- Limits: 200 messages an hour per person, 1,000 characters a message, and not in example families (everyone manages their own, and each message costs money).
+- Tests use a scripted model, so CI needs no key. For a real run on the emulators: `firebase emulators:exec --only auth,firestore,storage --project demo-santa-pack "node --env-file=.env scripts/assistant-sample.mjs"`.
+
 The move from Supabase is recorded in [docs/cutover.md](docs/cutover.md). There is no rollback to it: the Supabase code is gone, and the data in Firebase has moved on.
 
 ## Docker

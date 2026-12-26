@@ -7,7 +7,7 @@ import { announceError } from './ui.js';
 /**
  * @typedef {{ uid: string, email: string, displayName: string, role: 'user' | 'admin' }} Me
  * @typedef {{ id: string, name: string, status: 'pending' | 'member', familyRole: 'member' | 'manager', sample?: boolean }} MyFamily
- * @typedef {{ user: Me, families: MyFamily[] }} MeResponse
+ * @typedef {{ user: Me, families: MyFamily[], assistant?: boolean }} MeResponse
  */
 
 function brand() {

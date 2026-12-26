@@ -163,7 +163,7 @@ Your family page has an **Elf desk** with your tools:
 - **Add someone without an account.** Enter their name and **Add player**.
 - **Framblywish.** If you lead a family there, **Choose a Framblywish family** links it and adds its people. Anyone without an account becomes a player you play for. **Update from Framblywish** adds people who joined later; it never removes anyone.
 - **Start a new round.** Name it and choose **Start round**.
-- **Record a round played in person** from the round page (see **Recording a round live**).
+- **Record a round played in person** from the round page (see **Recording a round live**), or with **Record by chat** under **Gift rounds**, where an AI assistant sets up and records the round as you describe it.
 
 In the **Who's playing** list you can make someone a manager, make a manager a member again, or remove someone.
 
@@ -190,6 +190,22 @@ Choose **Record it**. **Undo** takes a mistake back.
 **2 · Reveal.** Then go round again in the order the presents were opened. For each one, fill in the guess and choose **Reveal the giver**: Santa Pack shows who gave it and whether the guess was right. For a present you added while opening, the app doesn't know the giver, so enter **Who was it from?** and choose **Reveal**. That fills the giver in, and they then see it under their own gifts. A giver you entered can be changed with **Change**.
 
 The recording page never shows a giver before you reveal it, so the recorder can play too. It does show the recorder everyone's guesses, and each gift's name once it's been opened, as everyone in the room hears them anyway. Each reveal also shows up for the receiver in the app, as if they had unwrapped it there. When everything opened is revealed, **Finish: reveal everything** completes the round and shows everyone the report.
+
+### Recording by chat
+
+Where it's switched on, the recording page has a chat panel, **Say what's happening**, beside the forms (above them on a phone). Type what happens in plain words and an AI assistant records it, the same as the forms would:
+
+- "Sarah has unwrapped a bird house" records it as opened. If a gift for Sarah in the app is called that (or "Birdhouse"), it's that one; otherwise it's added.
+- "Sarah guessed Dave, but it was from Steve" records the guess, then reveals the giver. For a gift that was already in the app, Santa Pack knows who gave it, and the assistant tells you if that isn't who you said.
+- "Undo that", "she actually guessed Tom" and "we're done, finish the round" work too. The round only finishes when every gift has its giver; the assistant tells you which are missing.
+
+Press Enter to send. Under each reply is a list of exactly what was changed, with **Undo** on an opening or a guess that can still be taken back. A reveal can't be undone, as everywhere else. If a reply says **Nothing was changed**, nothing was. The forms keep working alongside, so fix anything there if that's quicker.
+
+**Setting up as you go.** The assistant adds what's missing. Someone it hasn't heard of is added to the family as a player without an account. From the family page, **Record by chat** opens the chat on its own with a summary of what's recorded so far beside it: start describing the gift opening and it starts a round for you, ready to record. A site admin can also start a whole new family this way, with **Or start one by chat** on the Admin page: "We're the Garcia family, starting Christmas 2026".
+
+Who can use it: the family's managers and site admins, like the rest of recording. Only site admins can start a new family. It isn't available in your example family.
+
+What the assistant is told: what you type, the first names of the people in the family, and what you could see on the recording page yourself. It is never told who gave a gift before the reveal, and for a manager it never sees a gift's name before it's opened. This goes to OpenAI, the company whose AI model works out what you meant. Don't type anything you wouldn't want sent there.
 
 ## For site admins
 

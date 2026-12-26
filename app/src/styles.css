@@ -1108,6 +1108,140 @@ button.danger {
   background: var(--gold-soft);
 }
 
+/* The recording assistant (lib/assistant-chat.js): beside the forms on a wide
+   screen, above them on a narrow one. */
+.record-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  align-items: start;
+  gap: 28px;
+}
+.record-layout--chat-first {
+  grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
+}
+.record-layout__main {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
+}
+.record-layout__main > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.chat {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+}
+.chat__log {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 160px;
+  overflow-y: auto;
+  padding: 2px;
+}
+.chat__msg {
+  max-width: 92%;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--cream);
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.chat__msg p,
+.chat__msg ul {
+  margin: 0;
+}
+.chat__msg * + ul {
+  margin-top: 8px;
+}
+.chat__msg--user {
+  align-self: flex-end;
+  background: var(--holly-light);
+  border-color: transparent;
+  white-space: pre-wrap;
+}
+.chat__msg--waiting {
+  color: var(--muted);
+  font-style: italic;
+}
+.chat__msg--error {
+  background: #fdecea;
+  border-color: var(--berry);
+  color: var(--berry-dark);
+}
+.chat__examples,
+.chat__actions {
+  padding-left: 18px;
+}
+.chat__examples {
+  color: var(--muted);
+}
+.chat__actions li + li {
+  margin-top: 6px;
+}
+.chat__actions button {
+  width: auto;
+}
+.chat__nothing {
+  margin-top: 6px;
+  font-size: 0.85rem;
+}
+.chat__undone {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.chat__form {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+.chat__form textarea {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+}
+.chat__form button {
+  width: auto;
+}
+.chat__note {
+  margin: 0;
+  font-size: 0.8rem;
+}
+.chat-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-people li {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--holly-light);
+  font-weight: 600;
+}
+@media (max-width: 900px) {
+  .record-layout,
+  .record-layout--chat-first {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* The assistant first: it's the quickest way in on a phone. */
+  .record-layout > .chat {
+    order: -1;
+    position: static;
+    max-height: none;
+  }
+  .chat__log {
+    max-height: 40vh;
+  }
+}
+
 /* End-of-round awards */
 .award-grid {
   display: grid;

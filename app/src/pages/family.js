@@ -10,7 +10,7 @@ import { announce, confirmDialog, emptyState, onSubmit, stageBadge, table, withB
  * @typedef {{
  *   family: { id: string, name: string, joinCode?: string, sample: boolean },
  *   framblywish: { available: boolean, linkedTo: string | null },
- *   me: { isManager: boolean },
+ *   me: { isManager: boolean, assistant?: boolean },
  *   members: Member[],
  *   pending: Member[],
  *   rounds: Round[],
@@ -180,6 +180,18 @@ async function load() {
       roundCards.length
         ? h('div', { class: 'round-grid' }, roundCards)
         : emptyState(isManager ? 'No rounds yet. Start one below.' : 'No rounds yet. A family manager will start one.'),
+      view.me.assistant
+        ? h(
+            'p',
+            null,
+            h('a', { href: `/assistant.html?family=${encodeURIComponent(view.family.id)}` }, 'Record by chat'),
+            h(
+              'span',
+              { class: 'muted' },
+              ' · tell an AI assistant what’s opened, and it sets up and records the round',
+            ),
+          )
+        : null,
     ),
     h(
       'section',

@@ -63,3 +63,15 @@ test('half-configured mail is refused, naming the settings only', () => {
     (error) => error instanceof Error && /MAIL_FROM/.test(error.message) && !error.message.includes('should-not'),
   );
 });
+
+test('the recording assistant is off without a key, and on with one', () => {
+  assert.equal(loadConfig(firebase).openai, null);
+  assert.deepEqual(
+    loadConfig({ ...firebase, OPENAI_API_KEY: 'k', OPENAI_BASE_URL: 'http://127.0.0.1:4275/v1/' }).openai,
+    {
+      apiKey: 'k',
+      model: 'gpt-5.4-mini',
+      baseUrl: 'http://127.0.0.1:4275/v1',
+    },
+  );
+});

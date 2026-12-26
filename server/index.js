@@ -1,4 +1,6 @@
 import { loadConfig } from './config.js';
+import { createAssistant } from './assistant/assistant.js';
+import { createOpenAi } from './assistant/openai.js';
 import { connectFirebase } from './firebase/admin.js';
 import createFirebaseApp from './firebase/app.js';
 import { createFramblywish } from './firebase/framblywish.js';
@@ -26,6 +28,7 @@ const app = createFirebaseApp({
   store: createStore(db),
   photos: createPhotoStore(bucket),
   framblywish: config.framblywishUrl ? createFramblywish({ baseUrl: config.framblywishUrl }) : undefined,
+  assistant: config.openai ? createAssistant({ llm: createOpenAi(config.openai) }) : undefined,
   sampleFamily: config.sampleFamily,
   auth,
   webConfig: config.webConfig,
