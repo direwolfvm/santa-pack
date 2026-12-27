@@ -1107,6 +1107,39 @@ button.danger {
 .row--current td {
   background: var(--gold-soft);
 }
+.person-card h3 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+.guess-form {
+  display: grid;
+  gap: 14px;
+}
+.guess-form > p {
+  margin: 0;
+}
+.guess-row {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.guess-row__gift {
+  display: grid;
+  gap: 2px;
+  align-self: center;
+}
+.guess-row__known {
+  align-self: center;
+  margin: 0;
+}
+.reveal-card {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.reveal-card h4 {
+  margin: 0;
+}
 
 /* The recording assistant (lib/assistant-chat.js): beside the forms on a wide
    screen, above them on a narrow one. */

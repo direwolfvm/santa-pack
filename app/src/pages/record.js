@@ -13,9 +13,9 @@ import { announce, confirmDialog, emptyState, stageBadge, table, withBusy } from
  *
  * 1. Opening: person by person, who opened what (matched to a gift in the
  *    app, or added on the spot) and, if they say it, their guess.
- * 2. Reveal: in the order they were opened, the guess, then the giver. The
- *    app knows the giver of its own gifts; for the others the recorder says
- *    who it was, which fills them in.
+ * 2. Guess and reveal: person by person. All of one person's guesses first,
+ *    then all their givers at once. The app knows the giver of its own
+ *    gifts; for the others the recorder says who it was, which fills them in.
  *
  * The server leaves givers out until each reveal, so the recorder can play too.
  * A manager also doesn't get a gift's name until it's opened (managers can't
@@ -48,10 +48,16 @@ const STEP_KEY = `santa-pack:record-step:${roundId}`;
 let rec;
 /** @type {Step} */
 let step = readStep();
-/** In the reveal step, the present being revealed when the recorder picked one. @type {string | null} */
+/** In the reveal step, the person whose gifts are shown, once the recorder picked or revealed one. @type {string | null} */
+let showing = null;
+/** The person just revealed, whose score is shown until the next one. @type {string | null} */
+let justRevealed = null;
+/** A revealed gift whose guess or giver is being corrected. @type {string | null} */
 let revealing = null;
-/** The last reveal, shown until the next one. @type {RecPresent | null} */
-let lastReveal = null;
+/** After the guesses are saved, the reveal button is next. */
+let guessesSaved = false;
+/** Givers typed for gifts that aren't revealed yet, kept while the page redraws. @type {Map<string, import('../lib/typeahead.js').Pick>} */
+const giverDrafts = new Map();
 
 /** @returns {Step} */
 function readStep() {
@@ -137,7 +143,8 @@ function showAssistant() {
     hint: 'Type what happens as it happens, and I’ll record it. For example:',
     examples: [
       'Sarah has unwrapped a bird house',
-      'Sarah guessed the bird house is from Dave, but it’s from Steve',
+      'Sarah guessed Dave for the bird house and Steve for the puzzle',
+      'Reveal all of Sarah’s',
       'Undo the last one',
     ],
   });
@@ -226,7 +233,7 @@ function stepPicker() {
     'nav',
     { class: 'step-tabs', 'aria-label': 'Recording step' },
     button('opening', `1 · Opening (${opened.length})`),
-    button('reveal', `2 · Reveal (${waiting} to go)`),
+    button('reveal', `2 · Guess and reveal (${waiting} to go)`),
   );
 }
 
@@ -334,37 +341,75 @@ function openingSection() {
   );
 }
 
-// ---- 2. reveal ----
+// ---- 2. guess and reveal ----
+
+/** One person's opened gifts, in the order they opened them. @param {string} uid */
+const openedFor = (uid) => openedInOrder().filter((p) => p.receiverUid === uid);
+
+/** @param {string} uid */
+const waitingFor = (uid) => openedFor(uid).filter((p) => !p.revealed);
+
+/** @param {string} uid */
+function scoreText(uid) {
+  const revealed = openedFor(uid).filter((p) => p.revealed);
+  const right = revealed.filter((p) => p.guessUid && p.correct).length;
+  return `${nameOf(uid)} guessed ${right} of ${revealed.length} right${right && right === revealed.length ? '!' : '.'}`;
+}
+
+/** @param {string | null} uid */
+function showPerson(uid) {
+  showing = uid;
+  revealing = null;
+  guessesSaved = false;
+  if (uid !== justRevealed) justRevealed = null;
+  render();
+}
 
 function revealSection() {
   const opened = openedInOrder();
-  const current = opened.find((p) => p.id === revealing) ?? opened.find((p) => !p.revealed) ?? null;
+  const people = peopleInOrder().filter((m) => openedFor(m.uid).length);
+  const current = people.find((m) => m.uid === showing) ?? people.find((m) => waitingFor(m.uid).length) ?? null;
   const unopened = rec.presents.filter((p) => !p.openedAt).length;
+  const allDone = opened.length > 0 && opened.every((p) => p.revealed);
 
-  const rows = opened.map((p, index) => {
-    const pick = h('button', { type: 'button', class: 'secondary button--small' }, p.revealed ? 'Change' : 'Reveal');
-    pick.addEventListener('click', () => {
-      revealing = p.id;
-      render();
-    });
-    return h(
+  const picker = h(
+    'nav',
+    { class: 'step-tabs person-tabs', 'aria-label': 'Whose gifts' },
+    people.map((m) => {
+      const waiting = waitingFor(m.uid).length;
+      const b = h(
+        'button',
+        {
+          type: 'button',
+          class: current?.uid === m.uid ? 'step-tab step-tab--current' : 'step-tab secondary',
+          'aria-pressed': String(current?.uid === m.uid),
+        },
+        `${m.displayName} · ${waiting ? `${waiting} to reveal` : 'revealed'}`,
+      );
+      b.addEventListener('click', () => showPerson(m.uid));
+      return b;
+    }),
+  );
+
+  const rows = opened.map((p, index) =>
+    h(
       'tr',
-      { class: current?.id === p.id ? 'row--current' : null },
+      { class: current?.uid === p.receiverUid ? 'row--current' : null },
       h('td', null, String(index + 1)),
       h('td', null, nameOf(p.receiverUid)),
       h('td', null, p.name),
       h('td', null, p.guessUid ? nameOf(p.guessUid) : '—'),
       h('td', null, p.revealed ? resultText(p) : 'Waiting'),
-      h('td', null, current?.id === p.id || (p.revealed && !p.recorded) ? null : pick),
-    );
-  });
+    ),
+  );
 
   return h(
     'section',
     { 'aria-labelledby': 'reveal-heading' },
-    h('h2', { id: 'reveal-heading', class: 'visually-hidden' }, 'Reveal'),
-    lastReveal ? revealBanner(lastReveal) : null,
-    current ? revealCard(current) : allRevealed(unopened),
+    h('h2', { id: 'reveal-heading', class: 'visually-hidden' }, 'Guess and reveal'),
+    people.length ? picker : emptyState('Record who opened what first, under Opening.'),
+    current ? personCard(current, people) : null,
+    allDone ? allRevealed(unopened) : null,
     unopened
       ? h(
           'p',
@@ -372,10 +417,8 @@ function revealSection() {
           `${unopened} ${unopened === 1 ? 'gift' : 'gifts'} in the app ${unopened === 1 ? 'hasn’t' : 'haven’t'} been opened yet. Record ${unopened === 1 ? 'it' : 'them'} under Opening first.`,
         )
       : null,
-    h('h3', null, 'In the order they were opened'),
-    rows.length
-      ? table(['#', 'Who', 'Gift', 'Guess', 'From', ''], rows, 'Opened gifts in order')
-      : emptyState('Nothing has been opened yet.'),
+    rows.length ? h('h3', null, 'Everyone, in the order they opened') : null,
+    rows.length ? table(['#', 'Who', 'Gift', 'Guess', 'From'], rows, 'Opened gifts in order') : null,
   );
 }
 
@@ -390,40 +433,195 @@ function resultText(p) {
   );
 }
 
-/** @param {RecPresent} p */
-function revealBanner(p) {
+/**
+ * One person's turn: their guesses for everything they opened, then all the
+ * givers at once, then how they did.
+ * @param {Member} person @param {Member[]} people Everyone who has opened something.
+ */
+function personCard(person, people) {
+  const waiting = waitingFor(person.uid);
+  const revealed = openedFor(person.uid).filter((p) => p.revealed);
+  const next = people.find((m) => m.uid !== person.uid && waitingFor(m.uid).length);
+  const nextButton = next ? h('button', { type: 'button', class: 'secondary' }, `Next: ${next.displayName}`) : null;
+  nextButton?.addEventListener('click', () => showPerson(next?.uid ?? null));
+  if (nextButton && !waiting.length && revealing === null) nextButton.setAttribute('data-autofocus', '');
+
+  const results = revealed.map((p) => {
+    const change = p.recorded ? h('button', { type: 'button', class: 'secondary button--small' }, 'Change') : null;
+    change?.addEventListener('click', () => {
+      revealing = p.id;
+      render();
+    });
+    return h(
+      'tr',
+      { class: revealing === p.id ? 'row--current' : null },
+      h('td', null, p.name),
+      h('td', null, p.guessUid ? nameOf(p.guessUid) : '—'),
+      h('td', null, resultText(p)),
+      h('td', null, revealing === p.id ? null : change),
+    );
+  });
+  const changing = revealed.find((p) => p.id === revealing);
+
   return h(
-    'div',
-    { class: 'present-card__reveal reveal-banner', role: 'status' },
-    h(
-      'p',
-      null,
-      h('strong', null, `${nameOf(p.receiverUid)}’s ${p.name}`),
-      ' was from ',
-      h('strong', null, nameOf(p.giverUid)),
-      '.',
-    ),
-    h(
-      'p',
-      { class: p.correct ? 'result--correct' : 'result--wrong' },
-      p.guessUid
-        ? p.correct
-          ? `${nameOf(p.receiverUid)} guessed right!`
-          : `They guessed ${nameOf(p.guessUid)}. Fooled!`
-        : 'No guess.',
-    ),
+    'article',
+    { class: 'panel person-card' },
+    h('p', { class: 'page-eyebrow' }, waiting.length ? 'Guess, then reveal' : 'Revealed'),
+    h('h3', null, `${person.displayName}’s gifts`),
+    justRevealed === person.uid && revealed.length
+      ? h(
+          'div',
+          { class: 'present-card__reveal reveal-banner', role: 'status' },
+          h('p', null, h('strong', null, scoreText(person.uid))),
+        )
+      : null,
+    waiting.length ? guessForm(person, waiting) : null,
+    results.length ? table(['Gift', 'Guess', 'From', ''], results, `${person.displayName}’s revealed gifts`) : null,
+    changing ? revealCard(changing) : null,
+    !waiting.length && nextButton ? h('div', { class: 'stage-controls' }, nextButton) : null,
   );
 }
 
-/** @param {RecPresent} p */
+/**
+ * Every gift the person has opened that is still waiting: a guess for each,
+ * saved together, and then one button that reveals them all.
+ * @param {Member} person @param {RecPresent[]} waiting
+ */
+function guessForm(person, waiting) {
+  const save = h('button', { type: 'submit', class: 'secondary' }, 'Save guesses');
+  const reveal = h(
+    'button',
+    { type: 'button' },
+    waiting.length === 1
+      ? `Reveal ${person.displayName}’s gift`
+      : `Reveal all ${waiting.length} of ${person.displayName}’s`,
+  );
+  /** Boxes in the order to fill them, so each pick moves on to the next. @type {ReturnType<typeof typeahead>[]} */
+  const boxes = [];
+  /** @param {ReturnType<typeof typeahead>} box */
+  const onward = (box) => {
+    const after = boxes[boxes.indexOf(box) + 1];
+    if (after) after.focus();
+    else save.focus();
+  };
+
+  const entries = waiting.map((p, index) => {
+    const needsGiver = !p.giverKnown || p.recorded;
+    /** @type {ReturnType<typeof typeahead>} */
+    const guess = personPicker(
+      `guess-${index}`,
+      `Guess for ${p.name}`,
+      (m) => m.uid !== person.uid,
+      (pick) => {
+        if (pick) onward(guess);
+      },
+    );
+    /** @type {ReturnType<typeof typeahead> | null} */
+    const giver = needsGiver
+      ? personPicker(
+          `giver-${index}`,
+          `Who was ${p.name} from?`,
+          (m) => m.uid !== person.uid,
+          (pick) => {
+            if (pick) giverDrafts.set(p.id, pick);
+            else giverDrafts.delete(p.id);
+            if (pick && giver) onward(giver);
+          },
+        )
+      : null;
+    if (p.guessUid) guess.set({ value: p.guessUid, label: nameOf(p.guessUid) });
+    const draft = giverDrafts.get(p.id);
+    if (giver && draft) giver.set(draft);
+    boxes.push(guess);
+    if (giver) boxes.push(giver);
+    const row = h(
+      'div',
+      { class: 'record-form guess-row' },
+      h(
+        'div',
+        { class: 'guess-row__gift' },
+        h('strong', null, `${index + 1}. ${p.name}`),
+        h('span', { class: 'muted' }, p.recorded ? 'Added while opening' : `Cloaked as ${p.cloakedName}`),
+      ),
+      guess.field,
+      giver ? giver.field : h('p', { class: 'muted guess-row__known' }, 'Santa Pack knows who gave this.'),
+    );
+    return { p, guess, giver, row };
+  });
+
+  if (guessesSaved) reveal.setAttribute('data-autofocus', '');
+  else (boxes.find((box) => !box.selected) ?? boxes[0]).input.setAttribute('data-autofocus', '');
+
+  /** What is in the boxes, or an error naming the one that isn't finished. */
+  const read = () =>
+    entries.map(({ p, guess, giver }) => {
+      if (guess.input.value.trim() && !guess.selected) {
+        throw new Error(`Choose the guess for ${p.name} from the list, or clear it.`);
+      }
+      if (giver && giver.input.value.trim() && !giver.selected) {
+        throw new Error(`Choose who ${p.name} was from out of the list, or clear it.`);
+      }
+      return { p, guessUid: guess.selected?.value ?? null, giverUid: giver?.selected?.value };
+    });
+  const people = `${roundPath}/recording/people/${encodeURIComponent(person.uid)}`;
+
+  const form = h(
+    'form',
+    { class: 'guess-form', novalidate: true },
+    h(
+      'p',
+      { class: 'muted' },
+      `Fill in ${person.displayName}’s ${waiting.length === 1 ? 'guess' : 'guesses'}, then reveal ${waiting.length === 1 ? 'the giver' : 'all the givers at once'}.`,
+    ),
+    entries.map((entry) => entry.row),
+    h('div', { class: 'stage-controls' }, save, reveal),
+  );
+  // Enter in a box saves; revealing can't be undone, so it takes its own button.
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void withBusy(save, async () => {
+      const guesses = read().map(({ p, guessUid }) => ({ presentId: p.id, guessUid }));
+      await api(`${people}/guesses`, { method: 'PUT', body: { guesses } });
+      showing = person.uid;
+      guessesSaved = true;
+      announce(`Saved ${person.displayName}’s ${guesses.length === 1 ? 'guess' : 'guesses'}.`);
+      await load();
+    });
+  });
+  reveal.addEventListener('click', () =>
+    withBusy(reveal, async () => {
+      const said = read();
+      const missing = said.find(({ p, giverUid }) => (!p.giverKnown || p.recorded) && !giverUid);
+      if (missing) throw new Error(`Choose who ${missing.p.name} was from.`);
+      await api(`${people}/reveal`, {
+        method: 'POST',
+        body: {
+          presents: said.map(({ p, guessUid, giverUid }) => ({
+            presentId: p.id,
+            guessUid,
+            ...(giverUid ? { giverUid } : {}),
+          })),
+        },
+      });
+      for (const { p } of said) giverDrafts.delete(p.id);
+      showing = person.uid;
+      justRevealed = person.uid;
+      guessesSaved = false;
+      await load();
+      announce(scoreText(person.uid));
+    }),
+  );
+  return form;
+}
+
+/** Correct the guess or the giver of a revealed gift that was added while opening. @param {RecPresent} p */
 function revealCard(p) {
-  const needsGiver = !p.giverKnown || p.recorded;
   const guess = personPicker(
     `reveal-guess`,
     `${nameOf(p.receiverUid)}’s guess`,
     (m) => m.uid !== p.receiverUid,
     (pick) => {
-      if (pick) needsGiver ? giver.focus() : submit.focus();
+      if (pick) giver.focus();
     },
   );
   const giver = personPicker(
@@ -435,50 +633,42 @@ function revealCard(p) {
     },
   );
   if (p.guessUid) guess.set({ value: p.guessUid, label: nameOf(p.guessUid) });
-  if (p.revealed && p.giverUid) giver.set({ value: p.giverUid, label: nameOf(p.giverUid) });
+  if (p.giverUid) giver.set({ value: p.giverUid, label: nameOf(p.giverUid) });
   guess.input.setAttribute('data-autofocus', '');
 
-  const submit = h('button', { type: 'submit' }, p.revealed ? 'Save' : needsGiver ? 'Reveal' : 'Reveal the giver');
-  const form = h(
-    'form',
-    { class: 'record-form', novalidate: true },
-    guess.field,
-    needsGiver ? giver.field : null,
-    submit,
-  );
+  const submit = h('button', { type: 'submit' }, 'Save');
+  const cancel = h('button', { type: 'button', class: 'secondary' }, 'Cancel');
+  cancel.addEventListener('click', () => {
+    revealing = null;
+    render();
+  });
+  const form = h('form', { class: 'record-form', novalidate: true }, guess.field, giver.field, submit, cancel);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     void withBusy(submit, async () => {
       if (guess.input.value.trim() && !guess.selected) throw new Error('Choose the guess from the list, or clear it.');
-      if (needsGiver && !giver.selected) throw new Error('Choose who it was from.');
-      /** @type {RecPresent} */
-      const revealed = await api(`/api/recording/presents/${encodeURIComponent(p.id)}/reveal`, {
+      if (!giver.selected) throw new Error('Choose who it was from.');
+      await api(`/api/recording/presents/${encodeURIComponent(p.id)}/reveal`, {
         method: 'POST',
-        body: {
-          guessUid: guess.selected?.value ?? null,
-          ...(needsGiver && giver.selected ? { giverUid: giver.selected.value } : {}),
-        },
+        body: { guessUid: guess.selected?.value ?? null, giverUid: giver.selected.value },
       });
-      lastReveal = revealed;
       revealing = null;
-      announce(`${p.name} was from ${nameOf(revealed.giverUid)}.`);
+      announce(`${p.name} was from ${giver.selected.label}.`);
       await load();
     });
   });
 
   return h(
-    'article',
-    { class: 'panel reveal-card' },
-    h('p', { class: 'page-eyebrow' }, p.revealed ? 'Change a reveal' : 'Up next'),
-    h('h3', null, `${nameOf(p.receiverUid)}: ${p.name}`),
-    h('p', { class: 'muted' }, `Cloaked as ${p.cloakedName}`, p.recorded ? ' · added while opening' : ''),
+    'div',
+    { class: 'reveal-card' },
+    h('p', { class: 'page-eyebrow' }, 'Change a reveal'),
+    h('h4', null, `${nameOf(p.receiverUid)}: ${p.name}`),
     form,
   );
 }
 
 /** @param {number} unopened */
 function allRevealed(unopened) {
-  if (!openedInOrder().length) return emptyState('Record who opened what first, under Opening.');
   if (unopened) return h('div', { class: 'panel' }, h('p', null, 'Everything opened so far is revealed.'));
   const finish = h('button', { type: 'button' }, 'Finish: reveal everything');
   finish.addEventListener('click', () =>

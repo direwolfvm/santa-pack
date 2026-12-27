@@ -187,7 +187,13 @@ Every box is a type-ahead: type a few letters and press Enter to take the top ma
 
 Choose **Record it**. **Undo** takes a mistake back.
 
-**2 · Reveal.** Then go round again in the order the presents were opened. For each one, fill in the guess and choose **Reveal the giver**: Santa Pack shows who gave it and whether the guess was right. For a present you added while opening, the app doesn't know the giver, so enter **Who was it from?** and choose **Reveal**. That fills the giver in, and they then see it under their own gifts. A giver you entered can be changed with **Change**.
+**2 · Guess and reveal.** Then go round one person at a time. Pick the person (Santa Pack suggests the next one with gifts waiting) and you see everything they opened:
+
+1. **Guess all at once.** Fill in their guess for each gift, straight down their sheet, and choose **Save guesses** (or press Enter). Nothing is revealed yet.
+2. **Reveal all at once.** Choose **Reveal all of theirs**: Santa Pack shows who gave every one of their gifts, which guesses were right, and their score. For a present you added while opening, the app doesn't know the giver, so fill in **Who was it from?** first. That fills the giver in, and they then see it under their own gifts.
+3. **Next** moves on to the next person.
+
+A reveal can't be undone. A giver you entered yourself can be corrected with **Change**.
 
 The recording page never shows a giver before you reveal it, so the recorder can play too. It does show the recorder everyone's guesses, and each gift's name once it's been opened, as everyone in the room hears them anyway. Each reveal also shows up for the receiver in the app, as if they had unwrapped it there. When everything opened is revealed, **Finish: reveal everything** completes the round and shows everyone the report.
 
@@ -196,6 +202,7 @@ The recording page never shows a giver before you reveal it, so the recorder can
 Where it's switched on, the recording page has a chat panel, **Say what's happening**, beside the forms (above them on a phone). Type what happens in plain words and an AI assistant records it, the same as the forms would:
 
 - "Sarah has unwrapped a bird house" records it as opened. If a gift for Sarah in the app is called that (or "Birdhouse"), it's that one; otherwise it's added.
+- "Sarah guessed Dave for the bird house and Steve for the puzzle" records all her guesses, and "Reveal all of Sarah's" then shows every one of her givers at once.
 - "Sarah guessed Dave, but it was from Steve" records the guess, then reveals the giver. For a gift that was already in the app, Santa Pack knows who gave it, and the assistant tells you if that isn't who you said.
 - "Undo that", "she actually guessed Tom" and "we're done, finish the round" work too. The round only finishes when every gift has its giver; the assistant tells you which are missing.
 

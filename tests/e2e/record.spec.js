@@ -107,27 +107,36 @@ test('record a round live: opening, reveal, report', async ({ page }) => {
   await expect(status).toContainText('Cat opened Mug.');
   await page.screenshot({ path: `${SHOTS}/1-opening.png`, fullPage: true });
 
-  // Reveal, in the order they were opened.
-  await page.getByRole('button', { name: /2 · Reveal/ }).click();
-  await expect(page.getByRole('heading', { name: 'Bob: Kazoo' })).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Bob’s guess' })).toHaveValue('Ann');
+  // Guess and reveal, one person at a time. Bob first: his guess is there, the giver is not.
+  await page.getByRole('button', { name: /2 · Guess and reveal/ }).click();
+  await expect(page.getByRole('heading', { name: 'Bob’s gifts' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Guess for Kazoo' })).toHaveValue('Ann');
+  await expect(page.getByText('Santa Pack knows who gave this.')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/2-reveal.png`, fullPage: true });
-  await page.getByRole('button', { name: 'Reveal the giver' }).click();
-  await expect(page.locator('.reveal-banner')).toContainText('Bob’s Kazoo was from Ann.');
-  await expect(page.locator('.reveal-banner')).toContainText('Bob guessed right!');
+  await page.getByRole('button', { name: 'Reveal Bob’s gift' }).click();
+  await expect(page.locator('.reveal-banner')).toContainText('Bob guessed 1 of 1 right!');
+  await expect(page.locator('.person-card')).toContainText('From Ann, right!');
 
-  // The mug: Cat guesses Bob, and the recorder fills in that it was from Bob.
-  await expect(page.getByRole('heading', { name: 'Cat: Mug' })).toBeVisible();
-  const catGuess = page.getByRole('combobox', { name: 'Cat’s guess' });
+  // The mug: Cat guesses Bob, and the recorder fills in that it was from Bob. All from the keyboard.
+  await expect(page.getByRole('button', { name: 'Next: Cat' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Cat’s gifts' })).toBeVisible();
+  const catGuess = page.getByRole('combobox', { name: 'Guess for Mug' });
+  await expect(catGuess).toBeFocused();
   await catGuess.fill('bo');
   await catGuess.press('Enter');
-  const giver = page.getByRole('combobox', { name: 'Who was it from?' });
+  const giver = page.getByRole('combobox', { name: 'Who was Mug from?' });
   await expect(giver).toBeFocused();
   await giver.fill('bob');
   await giver.press('Enter');
-  await expect(page.locator('.reveal-card').getByRole('button', { name: 'Reveal' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Save guesses' })).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.locator('.reveal-banner')).toContainText('Cat’s Mug was from Bob.');
+  await expect(status).toContainText('Saved Cat’s guess.');
+  // Saving reveals nothing, and keeps the giver that was typed.
+  await expect(giver).toHaveValue('Bob');
+  await expect(page.getByRole('button', { name: 'Reveal Cat’s gift' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.reveal-banner')).toContainText('Cat guessed 1 of 1 right!');
   await expect(page.getByText('1 gift in the app hasn’t been opened yet.')).toBeVisible();
 
   // Cat's fondue set was still waiting: open it, guess Ann, reveal.
@@ -140,9 +149,10 @@ test('record a round live: opening, reveal, report', async ({ page }) => {
   await guess.press('Enter');
   await guess.press('Enter');
   await expect(status).toContainText('Cat opened Fondue set, and guessed Ann.');
-  await page.getByRole('button', { name: /2 · Reveal/ }).click();
-  await page.getByRole('button', { name: 'Reveal the giver' }).click();
-  await expect(page.locator('.reveal-banner')).toContainText('They guessed Ann. Fooled!');
+  await page.getByRole('button', { name: /2 · Guess and reveal/ }).click();
+  await page.getByRole('button', { name: 'Reveal Cat’s gift' }).click();
+  await expect(page.locator('.reveal-banner')).toContainText('Cat guessed 1 of 2 right.');
+  await expect(page.locator('.person-card')).toContainText('From Bob, fooled them');
 
   await page.getByRole('button', { name: 'Finish: reveal everything' }).click();
   await confirm(page, 'Reveal everything');
@@ -154,6 +164,78 @@ test('record a round live: opening, reveal, report', async ({ page }) => {
   await expect(awards.nth(2)).toContainText('Bob');
   await page.screenshot({ path: `${SHOTS}/3-report.png`, fullPage: true });
   expect(problems).toEqual([]);
+});
+
+test('one person’s guesses all at once, then all their givers at once', async ({ page }) => {
+  const rec = await person('Rex');
+  const ann = await person('Amy');
+  const bob = await person('Ben');
+  const dee = await person('Dee');
+  const family = await store.createFamily(`All at once ${RUN}`);
+  await store.addMember(family.id, rec.uid, 'manager');
+  for (const p of [ann, bob, dee]) await store.addMember(family.id, p.uid, 'member');
+  const round = await store.createRound(family.id, 'Sheets');
+  /** Already opened, as if recorded under Opening. @param {string | null} giverUid @param {string} name @param {number} minute */
+  const opened = (giverUid, name, minute) =>
+    store.createPresent({
+      roundId: round.id,
+      familyId: family.id,
+      giverUid,
+      receiverUid: dee.uid,
+      gifts: [{ id: 'g1', name, description: '', photo: null }],
+      cloakedName: '⭐ 🟢 💜',
+      guessUid: null,
+      revealedAt: null,
+      openedAt: `2026-12-25T10:0${minute}:00.000Z`,
+      ...(giverUid ? {} : { recorded: true }),
+    });
+  await opened(ann.uid, 'Kite', 1);
+  await opened(bob.uid, 'Socks', 2);
+  await opened(null, 'Puzzle', 3);
+  await db.collection('rounds').doc(round.id).update({ stage: 'guessing' });
+
+  await page.goto('/login.html');
+  await page.locator('#email').fill(rec.email);
+  await page.locator('#password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Unwrap my exchange' }).click();
+  await expect(page.getByRole('heading', { name: 'Your families' })).toBeVisible();
+  await page.goto(`/record.html?id=${round.id}`);
+  await page.getByRole('button', { name: /2 · Guess and reveal \(3 to go\)/ }).click();
+  await expect(page.getByRole('heading', { name: 'Dee’s gifts' })).toBeVisible();
+
+  // Three guesses straight down the sheet, then Enter saves them all.
+  for (const [gift, guess] of [
+    ['Kite', 'amy'],
+    ['Socks', 'amy'],
+    ['Puzzle', 'ben'],
+  ]) {
+    const box = page.getByRole('combobox', { name: `Guess for ${gift}` });
+    await expect(box).toBeFocused();
+    await box.fill(guess);
+    await box.press('Enter');
+  }
+  // The puzzle was added while opening, so its giver box comes before the buttons. Skip it for now.
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Save guesses' }).click();
+  await expect(page.locator('#announcer')).toContainText('Saved Dee’s guesses.');
+  await expect(page.locator('.record-layout__main, main').first()).not.toContainText('From Amy');
+
+  // Revealing needs the giver of the gift the app doesn't know.
+  const reveal = page.getByRole('button', { name: 'Reveal all 3 of Dee’s' });
+  await reveal.click();
+  await expect(page.locator('#announcer')).toContainText('Choose who Puzzle was from.');
+  const from = page.getByRole('combobox', { name: 'Who was Puzzle from?' });
+  await from.fill('ben');
+  await from.press('Enter');
+  await page.screenshot({ path: `${SHOTS}/5-guesses.png`, fullPage: true });
+  await reveal.click();
+  await expect(page.locator('.reveal-banner')).toContainText('Dee guessed 2 of 3 right.');
+  const card = page.locator('.person-card');
+  await expect(card).toContainText('From Amy, right!');
+  await expect(card).toContainText('From Ben, fooled them');
+  await expect(card.getByRole('button', { name: 'Change' })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Finish: reveal everything' })).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/6-revealed.png`, fullPage: true });
 });
 
 test('@mobile the recorder fits a phone', async ({ page }, info) => {

@@ -87,6 +87,18 @@ const schemas = {
     .partial()
     .refine((value) => Object.keys(value).length > 0, 'Nothing to change.'),
   recordReveal: z.object({ giverUid: id.optional(), guessUid: id.nullable().optional() }),
+  recordGuesses: z.object({
+    guesses: z
+      .array(z.object({ presentId: id, guessUid: id.nullable() }))
+      .min(1)
+      .max(200),
+  }),
+  recordRevealPerson: z.object({
+    presents: z
+      .array(z.object({ presentId: id, giverUid: id.optional(), guessUid: id.nullable().optional() }))
+      .max(200)
+      .default([]),
+  }),
   assistant: z.object({
     familyId: id.optional(),
     roundId: id.optional(),
@@ -663,7 +675,7 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
   // ---- recording ----
   // A family manager (or site admin) follows a round played in person: each present as it's
   // opened (matched to one in the app, or added on the spot), the guess, and
-  // then the giver as each one is revealed. Givers stay out of the responses
+  // then, person by person, all their guesses and all their givers. Givers stay out of the responses
   // until the reveal (projectForRecorder), so the recorder can play along.
   //
   // Each step is a function of the signed-in user, so the routes below and the
@@ -868,6 +880,82 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
     },
 
     /**
+     * One person's guesses, all at once: for gifts they have opened that
+     * aren't revealed yet. Everything is checked before anything is saved.
+     * @param {User} user @param {string} roundId @param {string} receiverUid
+     * @param {{ presentId: string, guessUid: string | null }[]} guesses
+     */
+    async guesses(user, roundId, receiverUid, guesses) {
+      const { round, family } = await roundAccess(roundId, user, { manager: true });
+      await requireMember(family.id, receiverUid);
+      const theirs = new Map(
+        (await store.listPresents(round.id)).filter((p) => p.receiverUid === receiverUid).map((p) => [p.id, p]),
+      );
+      for (const { presentId, guessUid } of guesses) {
+        const present = theirs.get(presentId);
+        if (!present?.openedAt) throw new HttpError(400, 'That gift isn’t one they have opened in this round.');
+        if (present.revealedAt) throw new HttpError(409, 'That present has already been revealed.');
+        if (guessUid === receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
+      }
+      for (const uid of new Set(guesses.map((g) => g.guessUid))) if (uid) await requireMember(family.id, uid);
+      const saved = [];
+      for (const { presentId, guessUid } of guesses) {
+        saved.push(
+          await recordChange(user, presentId, (current) => {
+            if (current.revealedAt) throw new HttpError(409, 'That present has already been revealed.');
+            return { guessUid };
+          }),
+        );
+      }
+      return saved;
+    },
+
+    /**
+     * One person's reveal, all at once: every gift they have opened that is
+     * still waiting, in the order they opened them. Gifts the recorder added
+     * need their giver here. Nothing is revealed unless all of it can be.
+     * @param {User} user @param {string} roundId @param {string} receiverUid
+     * @param {{ presentId: string, giverUid?: string, guessUid?: string | null }[]} [entries]
+     */
+    async revealPerson(user, roundId, receiverUid, entries = []) {
+      const { round, family } = await roundAccess(roundId, user, { manager: true });
+      await requireMember(family.id, receiverUid);
+      const waiting = (await store.listPresents(round.id))
+        .filter((p) => p.receiverUid === receiverUid && p.openedAt && !p.revealedAt)
+        .sort((a, b) => String(a.openedAt).localeCompare(String(b.openedAt)));
+      if (!waiting.length) throw new HttpError(409, 'None of their opened gifts is waiting to be revealed.');
+      const said = new Map(entries.map((entry) => [entry.presentId, entry]));
+      for (const presentId of said.keys()) {
+        if (!waiting.some((p) => p.id === presentId)) {
+          throw new HttpError(400, 'That gift isn’t one of theirs waiting to be revealed.');
+        }
+      }
+      const people = new Set();
+      const missing = [];
+      for (const present of waiting) {
+        const entry = said.get(present.id);
+        if (entry?.guessUid) people.add(entry.guessUid);
+        if (!present.recorded) continue;
+        if (entry?.giverUid) people.add(entry.giverUid);
+        else if (!present.giverUid) missing.push(present.gifts[0]?.name ?? present.cloakedName);
+      }
+      if (missing.length) throw new HttpError(400, `Who was it from? Still needed for: ${missing.join(', ')}.`);
+      if (people.has(receiverUid)) throw new HttpError(400, 'Nobody gives themselves a present.');
+      for (const uid of people) await requireMember(family.id, uid);
+      const revealed = [];
+      for (const present of waiting) {
+        const { giverUid, guessUid } = said.get(present.id) ?? {};
+        revealed.push(
+          await recording.reveal(user, present.id, {
+            ...(giverUid ? { giverUid } : {}),
+            ...(guessUid !== undefined ? { guessUid } : {}),
+          }),
+        );
+      }
+      return revealed;
+    },
+
+    /**
      * Undo "opened": a present the recorder added goes away (null); one from
      * the app goes back to unopened. Not once it's revealed.
      * @param {User} user @param {string} presentId
@@ -908,6 +996,16 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
   api.post('/recording/presents/:presentId/reveal', async (req, res) => {
     const input = schemas.recordReveal.parse(req.body);
     res.json(await recording.reveal(currentUser(res), param(req, 'presentId'), input));
+  });
+
+  api.put('/rounds/:roundId/recording/people/:uid/guesses', async (req, res) => {
+    const { guesses } = schemas.recordGuesses.parse(req.body);
+    res.json(await recording.guesses(currentUser(res), param(req, 'roundId'), param(req, 'uid'), guesses));
+  });
+
+  api.post('/rounds/:roundId/recording/people/:uid/reveal', async (req, res) => {
+    const { presents } = schemas.recordRevealPerson.parse(req.body ?? {});
+    res.json(await recording.revealPerson(currentUser(res), param(req, 'roundId'), param(req, 'uid'), presents));
   });
 
   api.delete('/recording/presents/:presentId/opened', async (req, res) => {
