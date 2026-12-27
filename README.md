@@ -46,7 +46,7 @@ CI (`.github/workflows/ci.yml`) runs all of the above plus `npm audit`, dependen
 
 - **Live target:** Cloud Run service `santa-pack` in GCP project `hopeful-machine-466912-t2`, region `us-east4`, behind santapack.me. It runs as `santa-pack-runtime`.
 - **How:** `.github/workflows/deploy.yml` runs on every push to `main`, inside the `production` environment (main only). It authenticates keylessly through GitHub OIDC (Workload Identity provider `santa-pack`), runs `cloudbuild.yaml` (build, push, `gcloud run deploy` with `deploy-env.yaml`), then checks `https://santapack.me/api/health`. **Merging to `main` deploys.** Setting the repository variable `DEPLOY_ENABLED` to anything but `true` pauses deploys.
-- **Config:** public values in `deploy-env.yaml`. The server reaches Firestore and Firebase Auth through its service account. The one secret is `SANTA_PACK_MAILGUN_API_KEY` (below).
+- **Config:** public values in `deploy-env.yaml`. The server reaches Firestore and Firebase Auth through its service account. The secrets are `SANTA_PACK_MAILGUN_API_KEY` and `SANTA_PACK_OPENAI_API_KEY` (both below).
 - **Firestore rules:** run `node scripts/deploy-rules.mjs --apply` after changing `firebase/firestore.rules`.
 - **First admin:** run `node --env-file=.env scripts/seed-admin.mjs <email>`.
 - **Re-sync someone's gifts from scratch:** `node --env-file=.env scripts/clear-gifts.mjs <email>` lists their rounds; add a round id to see what would go, then `--apply` to delete their packages in that giving round and forget the Framblywish gifts they removed.
@@ -82,7 +82,7 @@ On the recording page, and on `/assistant.html`, a family manager or site admin 
 
 - `POST /api/assistant` (`server/firebase/api.js`) checks the person manages the family, then `server/assistant/assistant.js` runs the conversation. The model only chooses tools; each tool runs one of the app's own steps as that person, with the same checks as the buttons. It is told what `projectForRecorder` shows that person and no more, under made-up short ids (`p1`, `g1`), never account ids.
 - The model is OpenAI's chat completions (`server/assistant/openai.js`), called with `fetch`. Settings: `OPENAI_API_KEY` (secret), `OPENAI_MODEL` (default `gpt-5.4-mini`) and `OPENAI_BASE_URL`. Without the key the assistant is off: `/api/me` says `assistant: false` and the pages hide it.
-- **Production:** off until the key is in Secret Manager as `SANTA_PACK_OPENAI_API_KEY`, readable by `santa-pack-runtime`, and `cloudbuild.yaml` mounts it as `OPENAI_API_KEY` next to the Mailgun key. Add the mount only after the secret exists, or the deploy fails.
+- **Production:** the key is the Secret Manager secret `SANTA_PACK_OPENAI_API_KEY`, readable only by `santa-pack-runtime`. `cloudbuild.yaml` mounts it as `OPENAI_API_KEY` next to the Mailgun key. To switch the assistant off, take it out of `--set-secrets` and deploy.
 - Limits: 200 messages an hour per person, 1,000 characters a message, and not in example families (everyone manages their own, and each message costs money).
 - Tests use a scripted model, so CI needs no key. For a real run on the emulators: `firebase emulators:exec --only auth,firestore,storage --project demo-santa-pack "node --env-file=.env scripts/assistant-sample.mjs"`.
 
