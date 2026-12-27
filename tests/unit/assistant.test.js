@@ -190,7 +190,10 @@ test('the model is told what the recorder sees, under short ids', async () => {
 test('“opened” goes by what was said: the app finds the gift, never the model', async () => {
   const app = pretendApp();
   // The model points at a gift it can't see the name of: the id is ignored.
-  const model = scripted([[['record_opened', { personId: 'p1', giftId: 'g1', giftName: 'Bird house' }]], 'Recorded.']);
+  const model = scripted([
+    [['record', { entries: [{ personId: 'p1', giftId: 'g1', giftName: 'Bird house' }] }]],
+    'Recorded.',
+  ]);
   const result = await say(model, app, 'Sarah has unwrapped a bird house');
   assert.deepEqual(app.calls, [['opened', { receiverUid: 'uid-sarah', name: 'Bird house' }, { match: true }]]);
   assert.equal(result.reply, 'Recorded.');
@@ -212,10 +215,7 @@ test('a guess and the giver: new people are added by name, and a reveal leaves n
     }),
   );
   const model = scripted([
-    [
-      ['set_guess', { giftId: 'g2', guessId: 'p2' }],
-      ['reveal', { giftId: 'g2', giverId: 'Steve' }],
-    ],
+    [['record', { entries: [{ personId: 'p1', giftId: 'g2', guessId: 'p2', giverId: 'Steve' }] }]],
     'Sarah guessed Dave, but it was from Steve.',
   ]);
   const result = await say(
@@ -234,7 +234,7 @@ test('a guess and the giver: new people are added by name, and a reveal leaves n
     { text: 'Sarah’s Bird house was from Steve. Sarah guessed Dave.' },
   ]);
   // The model learns the new person's short id, not their account id.
-  assert.equal(toolResults(model.sent[1])[1].gift.from, 'p4');
+  assert.equal(toolResults(model.sent[1])[0].results[0].gift.from, 'p4');
 });
 
 test('one person’s gifts are revealed all at once, with givers only for gifts added while recording', async () => {
@@ -285,7 +285,10 @@ test('saying a gift was opened twice records it once', async () => {
   app.presents.push(
     gift({ id: 'present-2', receiverUid: 'uid-sarah', name: 'Scarf', openedAt: 'then', recorded: true }),
   );
-  const model = scripted([[['record_opened', { personId: 'Sarah', giftName: 'the scarf', guessId: 'dave' }]], 'Ok.']);
+  const model = scripted([
+    [['record', { entries: [{ personId: 'Sarah', giftName: 'the scarf', guessId: 'dave' }] }]],
+    'Ok.',
+  ]);
   const result = await say(model, app, 'she guessed Dave for the scarf');
   assert.deepEqual(app.calls, [['edit', 'present-2', { guessUid: 'uid-dave' }]]);
   assert.equal(result.actions[0].text, 'Sarah guessed Dave for Scarf.');
@@ -302,8 +305,8 @@ test('a refusal goes back to the model to explain; nothing is reported as done',
   });
   const model = scripted([
     [
-      ['reveal', { giftId: 'g1' }],
-      ['reveal', { giftId: 'g9', giverId: 'p2' }],
+      ['reveal_gift', { giftId: 'g1' }],
+      ['reveal_gift', { giftId: 'g9' }],
       ['launch_sleigh', {}],
       ['set_guess', { giftId: 'g1' }],
     ],
@@ -330,8 +333,13 @@ test('the app, not the model, decides whether a round can finish', async () => {
   );
   assert.deepEqual(app.calls, []);
 
-  const anyway = scripted([[['set_stage', { stage: 'complete', evenIfUnrevealed: true }]], 'Finished.']);
-  const result = await say(anyway, app, 'finish anyway');
+  // The model has no way to insist: only once nothing is waiting does the round finish.
+  const anyway = scripted([[['set_stage', { stage: 'complete', evenIfUnrevealed: true }]], 'Still waiting.']);
+  await say(anyway, app, 'finish anyway');
+  assert.deepEqual(app.calls, []);
+  app.presents[0].revealed = true;
+  const done = scripted([[['set_stage', { stage: 'complete' }]], 'Finished.']);
+  const result = await say(done, app, 'finish');
   assert.deepEqual(app.calls, [['moveStage', 'complete']]);
   assert.deepEqual(result.actions, [{ text: 'Finished the round. Everyone can see the results.' }]);
 });
@@ -370,7 +378,7 @@ test('a model that keeps calling tools is stopped, and a silent one gets a plain
   const app = pretendApp();
   const looping = scripted(Array.from({ length: 20 }, () => [['add_person', { name: 'Sarah' }]]));
   const result = await say(looping, app, 'add Sarah');
-  assert.equal(looping.sent.length, 8);
+  assert.equal(looping.sent.length, 12);
   // Sarah is already in the family: found by name, nobody added.
   assert.deepEqual(app.calls, []);
   assert.match(result.reply, /not sure what to record/);

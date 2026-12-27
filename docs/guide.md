@@ -203,8 +203,12 @@ Where it's switched on, the recording page has a chat panel, **Say what's happen
 
 - "Sarah has unwrapped a bird house" records it as opened. If a gift for Sarah in the app is called that (or "Birdhouse"), it's that one; otherwise it's added.
 - "Sarah guessed Dave for the bird house and Steve for the puzzle" records all her guesses, and "Reveal all of Sarah's" then shows every one of her givers at once.
+- A whole sheet at once works too: "Sarah: bird house, guessed Dave, from Steve. Socks, guessed Tom, right. Scarf, no guess, from Nana." A gift doesn't have to be marked opened first.
+- Ask it things: "who hasn't opened anything yet?", "what did Sarah guess for the bird house?", "what's the score so far?"
 - "Sarah guessed Dave, but it was from Steve" records the guess, then reveals the giver. For a gift that was already in the app, Santa Pack knows who gave it, and the assistant tells you if that isn't who you said.
-- "Undo that", "she actually guessed Tom" and "we're done, finish the round" work too. The round only finishes when every gift has its giver; the assistant tells you which are missing.
+- "Undo that", "she actually guessed Tom", "that scarf was Nana's, not Sarah's" and "we're done, finish the round" work too. The round only finishes when every gift has its giver; the assistant tells you which are missing. (To finish without them, use **Round controls** on the round page.)
+
+Opening a gift or guessing never reveals it. The assistant reveals a gift only when you say who it was from, say the guess was right, or ask it to reveal.
 
 Press Enter to send. Under each reply is a list of exactly what was changed, with **Undo** on an opening or a guess that can still be taken back. A reveal can't be undone, as everywhere else. If a reply says **Nothing was changed**, nothing was. The forms keep working alongside, so fix anything there if that's quicker.
 

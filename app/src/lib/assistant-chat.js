@@ -15,7 +15,7 @@ import { announceError, withBusy } from './ui.js';
 
 /** What the server accepts back (server/assistant/assistant.js). */
 const MAX_TURNS = 24;
-const MAX_TURN_LENGTH = 1000;
+const MAX_TURN_LENGTH = 4000;
 
 /**
  * @param {{

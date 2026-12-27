@@ -25,7 +25,7 @@ const env = z.object({
   // Optional: recording a round by chat (server/assistant/). Without the key
   // the assistant is switched off and the recording forms work as before.
   OPENAI_API_KEY: z.string().min(1).optional(),
-  OPENAI_MODEL: z.string().min(1).default('gpt-5.4-mini'),
+  OPENAI_MODEL: z.string().min(1).default('gpt-5.5'),
   OPENAI_BASE_URL: z.url().default('https://api.openai.com/v1'),
 });
 

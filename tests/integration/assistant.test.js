@@ -88,7 +88,7 @@ test('only a family’s managers and site admins may use it, and only where it i
     .expect(400);
   await h
     .as(rec)
-    .post('/api/assistant', { roundId: round.id, turns: turns('x'.repeat(1001)) })
+    .post('/api/assistant', { roundId: round.id, turns: turns('x'.repeat(4001)) })
     .expect(400);
   assert.equal(sent.length, 0);
 
@@ -104,7 +104,7 @@ test('only a family’s managers and site admins may use it, and only where it i
 
 test('a manager’s words become records, and the model never learns a secret', async () => {
   script = [
-    (state) => [['record_opened', { personId: pid(state, 'Sarah'), giftName: 'Bird house' }]],
+    (state) => [['record', { entries: [{ personId: pid(state, 'Sarah'), giftName: 'Bird house' }] }]],
     () => 'Sarah opened the Birdhouse.',
   ];
   const first = (
@@ -119,12 +119,13 @@ test('a manager’s words become records, and the model never learns a secret', 
   assert.equal(first.roundId, round.id);
 
   // Before anything was opened the model saw shapes only: no names, no givers, no account ids.
-  const before = JSON.stringify(sent[0]);
+  // (The instructions mention a bird house as an example, so look at what it was told about this family.)
+  const before = JSON.stringify(sent[0]).split('State:')[1];
   assert.doesNotMatch(before, /Birdhouse|Wool socks/);
   for (const person of [rec, sarah, dave, steve])
     assert.ok(!before.includes(person.uid) && !before.includes(person.email));
   // Once opened it learns the name, but still not who gave it.
-  const opened = results(sent[1])[0];
+  const opened = results(sent[1])[0].results[0];
   assert.equal(opened.gift.name, 'Birdhouse');
   assert.equal(opened.gift.revealed, false);
   assert.equal('from' in opened.gift, false);
@@ -135,7 +136,7 @@ test('a manager’s words become records, and the model never learns a secret', 
       const g = state.gifts.find((/** @type {{ name?: string }} */ x) => x.name === 'Birdhouse').id;
       return [
         ['set_guess', { giftId: g, guessId: pid(state, 'Dave') }],
-        ['reveal', { giftId: g }],
+        ['reveal_gift', { giftId: g }],
       ];
     },
     (state, messages) =>
@@ -169,7 +170,9 @@ test('a manager’s words become records, and the model never learns a secret', 
 
 test('a gift that isn’t in the app is added, with people nobody has mentioned before', async () => {
   script = [
-    (state) => [['record_opened', { personId: pid(state, 'Dave'), giftName: 'Jigsaw puzzle', guessId: 'Nana' }]],
+    (state) => [
+      ['record', { entries: [{ personId: pid(state, 'Dave'), giftName: 'Jigsaw puzzle', guessId: 'Nana' }] }],
+    ],
     () => 'Recorded.',
   ];
   const { actions } = (
@@ -205,7 +208,10 @@ test('the rules still hold: wrong stage and unfinished rounds are refused, and t
   assert.equal((await h.store.getRound(round.id))?.stage, 'guessing');
 
   const giving = (await h.as(rec).post(`/api/families/${family.id}/rounds`, { name: 'Next year' }).expect(201)).body;
-  script = [(state) => [['record_opened', { personId: pid(state, 'Sarah'), giftName: 'Kite' }]], () => 'Not yet.'];
+  script = [
+    (state) => [['record', { entries: [{ personId: pid(state, 'Sarah'), giftName: 'Kite' }] }]],
+    () => 'Not yet.',
+  ];
   const { actions } = (
     await h
       .as(rec)
@@ -213,7 +219,7 @@ test('the rules still hold: wrong stage and unfinished rounds are refused, and t
       .expect(200)
   ).body;
   assert.deepEqual(actions, []);
-  assert.equal(results(sent.at(-1) ?? [])[0].error, 'A round can only be recorded while it is guessing.');
+  assert.equal(results(sent.at(-1) ?? [])[0].results[0].error, 'A round can only be recorded while it is guessing.');
   assert.deepEqual(await stored(giving.id), []);
 });
 
@@ -221,8 +227,7 @@ test('a site admin builds a family from nothing by talking', async () => {
   script = [
     () => [['create_family', { name: 'Garcia' }]],
     () => [['start_round', { name: 'Christmas 2026' }]],
-    () => [['record_opened', { personId: 'Maria', giftName: 'Scarf', guessId: 'Luis' }]],
-    (_state, messages) => [['reveal', { giftId: results(messages).at(-1).gift.id, giverId: 'Abuela' }]],
+    () => [['record', { entries: [{ personId: 'Maria', giftName: 'Scarf', guessId: 'Luis', giverId: 'Abuela' }] }]],
     () => 'All recorded.',
   ];
   const reply = (
