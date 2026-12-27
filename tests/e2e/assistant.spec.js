@@ -106,7 +106,7 @@ test('a manager records by chat beside the forms @mobile', async ({ page }) => {
   await expect(chat.getByText('Nothing was changed.')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/1-beside-the-forms-${test.info().project.name}.png`, fullPage: true });
 
-  await page.getByRole('button', { name: /2 · Reveal/ }).click();
+  await page.getByRole('button', { name: /2 · Guess and reveal/ }).click();
   await expect(page.getByRole('row', { name: /Sarah Birdhouse/ })).toContainText('From Steve');
   expect(problems).toEqual([]);
 });

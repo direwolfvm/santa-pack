@@ -85,6 +85,15 @@ function pretendApp() {
           correct: false,
         });
       },
+      async revealPerson(_user, _roundId, receiverUid, entries = []) {
+        calls.push(['revealPerson', receiverUid, entries]);
+        return presents
+          .filter((p) => p.receiverUid === receiverUid && p.openedAt && !p.revealed)
+          .map((p) => {
+            const giverUid = entries.find((e) => e.presentId === p.id)?.giverUid ?? 'uid-dave';
+            return Object.assign(p, { revealed: true, giverUid, correct: p.guessUid === giverUid });
+          });
+      },
       async unopened(_user, presentId) {
         calls.push(['unopened', presentId]);
         return null;
@@ -226,6 +235,49 @@ test('a guess and the giver: new people are added by name, and a reveal leaves n
   ]);
   // The model learns the new person's short id, not their account id.
   assert.equal(toolResults(model.sent[1])[1].gift.from, 'p4');
+});
+
+test('one person’s gifts are revealed all at once, with givers only for gifts added while recording', async () => {
+  const app = pretendApp();
+  app.presents.push(
+    gift({
+      id: 'present-2',
+      receiverUid: 'uid-sarah',
+      name: 'Bird house',
+      openedAt: 'a',
+      guessUid: 'uid-dave',
+      recorded: true,
+      giverKnown: false,
+    }),
+    gift({ id: 'present-3', receiverUid: 'uid-sarah', name: 'Socks', openedAt: 'b', guessUid: 'uid-dave' }),
+  );
+  const model = scripted([
+    [
+      [
+        'reveal_person',
+        {
+          personId: 'p1',
+          givers: [
+            { giftId: 'g2', giverId: 'Steve' },
+            { giftId: 'g3', giverId: 'Rec' },
+          ],
+        },
+      ],
+    ],
+    'Sarah got one right.',
+  ]);
+  const result = await say(model, app, 'Reveal all of Sarah’s. The bird house was from Steve.');
+  assert.deepEqual(app.calls, [
+    ['addGuest', 'Steve'],
+    // The app knows who gave the socks: what was said about them is not passed on.
+    ['revealPerson', 'uid-sarah', [{ presentId: 'present-2', giverUid: 'guest-steve' }]],
+  ]);
+  assert.deepEqual(result.actions, [
+    { text: 'Added Steve to the family.' },
+    { text: 'Sarah’s Bird house was from Steve. The guess was Dave.' },
+    { text: 'Sarah’s Socks was from Dave. Guessed right.' },
+    { text: 'Sarah guessed 1 of 2 right.' },
+  ]);
 });
 
 test('saying a gift was opened twice records it once', async () => {

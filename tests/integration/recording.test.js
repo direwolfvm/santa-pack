@@ -186,3 +186,68 @@ test('the next round starts from the last opening order', async () => {
   const { order } = await recording();
   assert.deepEqual(order.slice(0, 3), [bob.uid, cat.uid, ann.uid]);
 });
+
+test('one person’s guesses are saved together, then their givers are revealed together', async () => {
+  const whistle = (
+    await h.as(ann).post(`/api/rounds/${roundId}/presents`, { receiverUid: bob.uid, name: 'Whistle' }).expect(201)
+  ).body.id;
+  await h.as(manager).patch(`/api/rounds/${roundId}`, { stage: 'guessing' }).expect(200);
+  await h
+    .as(admin)
+    .post(`/api/rounds/${roundId}/recording/opened`, { receiverUid: bob.uid, presentId: whistle })
+    .expect(200);
+  const hat = (
+    await h.as(admin).post(`/api/rounds/${roundId}/recording/opened`, { receiverUid: bob.uid, name: 'Hat' }).expect(201)
+  ).body.id;
+  const people = `/api/rounds/${roundId}/recording/people`;
+  const guesses = [
+    { presentId: whistle, guessUid: ann.uid },
+    { presentId: hat, guessUid: ann.uid },
+  ];
+
+  // Managers and site admins only, for that person's own opened gifts.
+  await h.as(ann).put(`${people}/${bob.uid}/guesses`, { guesses }).expect(403);
+  await h.as(manager).put(`${people}/${cat.uid}/guesses`, { guesses }).expect(400);
+  await h
+    .as(manager)
+    .put(`${people}/${bob.uid}/guesses`, { guesses: [{ presentId: whistle, guessUid: bob.uid }] })
+    .expect(400);
+  const saved = (await h.as(manager).put(`${people}/${bob.uid}/guesses`, { guesses }).expect(200)).body;
+  assert.deepEqual(
+    saved.map((/** @type {{ guessUid: string }} */ p) => p.guessUid),
+    [ann.uid, ann.uid],
+  );
+  // Still no giver for the recorder.
+  assert.ok(saved.every((/** @type {{ revealed: boolean }} */ p) => !p.revealed && !('giverUid' in p)));
+
+  // The hat was added while recording, so its giver is needed; without it nothing is revealed.
+  await h.as(ann).post(`${people}/${bob.uid}/reveal`, {}).expect(403);
+  const refused = await h.as(manager).post(`${people}/${bob.uid}/reveal`, {}).expect(400);
+  assert.match(refused.body.error, /Hat/);
+  assert.ok((await recording()).presents.every((/** @type {{ revealed: boolean }} */ p) => !p.revealed));
+  await h
+    .as(manager)
+    .post(`${people}/${bob.uid}/reveal`, { presents: [{ presentId: hat, giverUid: bob.uid }] })
+    .expect(400);
+
+  const revealed = (
+    await h
+      .as(manager)
+      .post(`${people}/${bob.uid}/reveal`, { presents: [{ presentId: hat, giverUid: cat.uid }] })
+      .expect(200)
+  ).body;
+  assert.deepEqual(
+    revealed.map((/** @type {{ id: string, giverUid: string, correct: boolean }} */ p) => [
+      p.id,
+      p.giverUid,
+      p.correct,
+    ]),
+    [
+      [whistle, ann.uid, true],
+      [hat, cat.uid, false],
+    ],
+  );
+  // Nothing is left to reveal, and revealed guesses aren't changed in bulk.
+  await h.as(manager).post(`${people}/${bob.uid}/reveal`, {}).expect(409);
+  await h.as(manager).put(`${people}/${bob.uid}/guesses`, { guesses }).expect(409);
+});

@@ -34,6 +34,8 @@ import { HttpError } from '../http.js';
  *       options?: { match?: boolean }): Promise<{ created: boolean, present: Recorded }>,
  *     edit(user: User, presentId: string, edit: { name?: string, guessUid?: string | null }): Promise<Recorded>,
  *     reveal(user: User, presentId: string, input: { giverUid?: string, guessUid?: string | null }): Promise<Recorded>,
+ *     revealPerson(user: User, roundId: string, receiverUid: string,
+ *       entries?: { presentId: string, giverUid?: string, guessUid?: string | null }[]): Promise<Recorded[]>,
  *     unopened(user: User, presentId: string): Promise<Recorded | null>,
  *   },
  *   setup: {
@@ -71,6 +73,7 @@ Recording:
 - "X opened / unwrapped / got Y": record_opened with giftName as they said it, tidied up ("a bird house" is "Bird house"). The app looks for it among X's unopened gifts, by name or by shapes, and adds it if it isn't there. Also pass giftId only when one of X's unopened gifts in the state has that name. An unopened gift with no name in the state is one you can't identify: never pick one by guessing.
 - A guess ("X thinks it's from Z"): set_guess, or guessId on record_opened or reveal.
 - The real giver ("it was from Z", "that was wrong, it's from Z"): reveal. If they say the guess was right ("and he was right", "correct!"), the giver is the person guessed: reveal with that person as giverId. Don't ask who it was from when they have told you the guess was right. For a gift whose giver the app already knows (giverKnownToApp), reveal without giverId, and if the app's answer differs from what they said, tell them. For other gifts pass giverId. A wrong guess still gets recorded as the guess.
+- Families often do one person at a time: all of that person's guesses first, then all the givers together. Several guesses in one message ("Sarah guessed Dave for the birdhouse and Steve for the puzzle"): one set_guess for each, in the same step, and no reveal. "Reveal Sarah's", "reveal all of Sarah's" or "show who Sarah's were from": reveal_person once, not reveal for each gift. If givers were said for gifts added while recording, pass them in givers; if the app says some are still needed, ask who those were from.
 - When they refer to a gift already in the state ("the birdhouse"), use it; don't record it twice.
 - Only when asked: undo_opened, rename_gift, set_stage.
 
@@ -132,6 +135,31 @@ const TOOLS = {
         guessId: { type: ['string', 'null'], description: `The guess, if it was just said. ${PERSON}` },
       },
       ['giftId'],
+    ),
+  },
+  reveal_person: {
+    description:
+      'Reveal, all at once, who gave every gift a person has opened that is not revealed yet. Gifts added while recording need their giver in givers; the app knows the rest.',
+    input: z.object({
+      personId,
+      givers: z
+        .array(z.object({ giftId, giverId: personId }))
+        .max(50)
+        .optional(),
+    }),
+    parameters: props(
+      {
+        personId: text(`Whose gifts to reveal. ${PERSON}`),
+        givers: {
+          type: 'array',
+          description: 'Who gave each gift that was added while recording.',
+          items: props({ giftId: text('The gift.'), giverId: text(`Who it was from. ${PERSON}`) }, [
+            'giftId',
+            'giverId',
+          ]),
+        },
+      },
+      ['personId'],
     ),
   },
   undo_opened: {
@@ -510,6 +538,30 @@ class Session {
       : '';
     this.actions.push({ text: `${this.label(present)} was from ${this.nameOf(present.giverUid)}.${guessed}` });
     return { gift: this.seeGift(present) };
+  }
+
+  /** @param {{ personId: string, givers?: { giftId: string, giverId: string }[] }} input */
+  async reveal_person({ personId: person, givers = [] }) {
+    const roundId = this.round();
+    const receiverUid = await this.person(person);
+    const entries = [];
+    for (const { giftId: gift, giverId } of givers) {
+      const before = this.gift(gift);
+      // The app knows who gave its own gifts: a name said here changes nothing, so adds nobody.
+      if (before.recorded) entries.push({ presentId: before.id, giverUid: await this.person(giverId) });
+    }
+    const revealed = await this.ops.recording.revealPerson(this.user, roundId, receiverUid, entries);
+    for (const present of revealed) {
+      const guessed = present.guessUid
+        ? present.correct
+          ? ' Guessed right.'
+          : ` The guess was ${this.nameOf(present.guessUid)}.`
+        : '';
+      this.actions.push({ text: `${this.label(present)} was from ${this.nameOf(present.giverUid)}.${guessed}` });
+    }
+    const right = revealed.filter((p) => p.guessUid && p.correct).length;
+    this.actions.push({ text: `${this.nameOf(receiverUid)} guessed ${right} of ${revealed.length} right.` });
+    return { gifts: revealed.map((p) => this.seeGift(p)), guessedRight: right, outOf: revealed.length };
   }
 
   /** @param {{ giftId: string }} input */
