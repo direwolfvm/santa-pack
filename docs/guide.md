@@ -62,6 +62,8 @@ You can leave a family at any time with **Leave this family** at the bottom of i
 
 Every round moves through three stages, shown by the badge at the top of the round page: **giving**, **guessing** and **complete**.
 
+Usually everyone in the family both gives and receives. A manager can instead set up a round where some people give and others receive, such as the grandchildren giving to the grown-ups. The round page then shows **Who's playing**: who is giving, who is receiving, and which you are. Only the givers add gifts, only for the receivers, and the receivers guess among the givers. If you aren't giving, there is nothing for you to add; if you aren't receiving, you have nothing to guess.
+
 ### 1. Giving
 
 In Santa Pack you wrap **one package for each person** you give to. Most packages hold one gift, but if you're giving someone a few things, they all go in the same package. The receiver guesses who gave each package, so a package is what gets a cloaked name, a guess and an unwrap.
@@ -90,7 +92,7 @@ If your family is linked to a Framblywish family, the gifts on your giving list 
 
 Until guessing starts, renaming the gift or changing who it's for in Framblywish updates it here too (a gift for someone else moves to your package for them); a name you change here stays until you next change it there. Each gift goes into one round only. If you remove it here it won't come back, and unmarking it there doesn't remove it here. Nobody else can see it before they should.
 
-They come over each time you open the round. To fetch them without reloading, press **Update from Framblywish** under your gifts.
+They come over each time you open the round. To fetch them without reloading, press **Update from Framblywish** under your gifts. In a round with its own givers and receivers, they come over only if you are one of its givers, and only your gifts for its receivers.
 
 **Joined gifts.** You don't need to join gifts in Framblywish to put them in one package: gifts for the same person always share one here. If you do join them there, they become a single gift in the package, named with their names joined by " + ". If the gifts were already here, the first one becomes the joined gift and keeps its notes and photo, and the others are removed. Separate them in Framblywish and they come back apart, with the first one keeping what you set up.
 
@@ -161,13 +163,15 @@ Your family page has an **Elf desk** with your tools:
 - **Join code.** Share it with your family. **New join code** makes a fresh one if the old one got around; the old one stops working.
 - **Waiting to join.** **Let them in** or **Decline** people who used the join code.
 - **Add someone without an account.** Enter their name and **Add player**.
-- **Framblywish.** If you lead a family there, **Choose a Framblywish family** links it and adds its people. Anyone without an account becomes a player you play for. **Update from Framblywish** adds people who joined later; it never removes anyone.
-- **Start a new round.** Name it and choose **Start round**.
+- **Framblywish.** If you lead a family there, **Choose a Framblywish family** links it and adds its people. Anyone without an account becomes a player you play for. **Update from Framblywish** adds people who joined later; it never removes anyone. People it adds don't join the rounds you already have: each round keeps the people it had, and you can add them to one yourself (see below).
+- **Start a new round.** Name it and choose **Start round**. Everyone gives and receives, unless you open **Choose who gives and who receives** first and tick the **Givers** and the **Receivers**. For the grandchildren giving to the grown-ups, tick only the grandchildren as givers and only the grown-ups as receivers.
 - **Record a round played in person** from the round page (see **Recording a round live**), or with **Record by chat** under **Gift rounds**, where an AI assistant sets up and records the round as you describe it.
 
 In the **Who's playing** list you can make someone a manager, make a manager a member again, or remove someone.
 
 On a round page, **Round controls** move the round along: **Start guessing**, **Reveal everything**, and the backwards steps **Back to giving** and **Reopen guessing**. Moving a round never shows you anyone's presents.
+
+**Who gives and who receives**, also under Round controls, changes the people in a round: tick or untick them and choose **Save people**. Anyone who already has a present in the round, given or received, has to stay in it. Someone you add to the family one at a time joins every round that is for everyone; for a round with its own givers and receivers, add them here.
 
 ### Playing for someone without an account
 
@@ -212,7 +216,9 @@ Opening a gift or guessing never reveals it. The assistant reveals a gift only w
 
 Press Enter to send. Under each reply is a list of exactly what was changed, with **Undo** on an opening or a guess that can still be taken back. A reveal can't be undone, as everywhere else. If a reply says **Nothing was changed**, nothing was. The forms keep working alongside, so fix anything there if that's quicker.
 
-**Setting up as you go.** The assistant adds what's missing. Someone it hasn't heard of is added to the family as a player without an account. From the family page, **Record by chat** opens the chat on its own with a summary of what's recorded so far beside it: start describing the gift opening and it starts a round for you, ready to record. A site admin can also start a whole new family this way, with **Or start one by chat** on the Admin page: "We're the Garcia family, starting Christmas 2026".
+In a round with its own givers and receivers, the assistant knows who is which: receivers open and guess, and guesses and givers are among the givers. Someone new it adds while recording joins that round as both.
+
+**Setting up as you go.** The assistant adds what's missing. Someone it hasn't heard of is added to the family as a player without an account. From the family page, **Record by chat** opens the chat on its own with a summary of what's recorded so far beside it: start describing the gift opening and it starts a round for you, ready to record. Say who gives and who receives ("the kids are giving to the adults") and it sets the round up that way. A site admin can also start a whole new family this way, with **Or start one by chat** on the Admin page: "We're the Garcia family, starting Christmas 2026".
 
 Who can use it: the family's managers and site admins, like the rest of recording. Only site admins can start a new family. It isn't available in your example family.
 

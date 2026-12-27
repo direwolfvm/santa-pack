@@ -7,6 +7,8 @@ import {
   presentActionError,
   projectForRecorder,
   projectPresent,
+  roundPeople,
+  roundPeopleError,
   roundProgress,
   roundReport,
   STAGES,
@@ -272,4 +274,41 @@ test('report ties and an empty round', () => {
   assert.deepEqual(tied.mostGuessed, ['a', 'b']);
   const empty = roundReport([], ['a']);
   assert.deepEqual([empty.bestGuessers, empty.mostGuessed, empty.leastGuessed], [[], [], []]);
+});
+
+test('a round is for everyone unless it names its givers and receivers', () => {
+  const members = ['ann', 'bob', 'kid'];
+  assert.deepEqual(roundPeople({}, members), {
+    giverUids: members,
+    receiverUids: members,
+    uids: members,
+    chosen: false,
+  });
+  const chosen = roundPeople({ giverUids: ['kid', 'gone'], receiverUids: ['bob', 'ann'] }, members);
+  // In the family's order, without anyone who has left it.
+  assert.deepEqual(chosen.giverUids, ['kid']);
+  assert.deepEqual(chosen.receiverUids, ['ann', 'bob']);
+  assert.deepEqual(chosen.uids, members);
+  assert.equal(chosen.chosen, true);
+});
+
+test('a round needs givers and receivers from the family, and keeps anyone with a present', () => {
+  const members = ['ann', 'bob', 'kid'];
+  const ok = { giverUids: ['kid'], receiverUids: ['ann', 'bob'] };
+  assert.equal(roundPeopleError(ok, members), null);
+  assert.match(String(roundPeopleError({ giverUids: ['kid', 'x'], receiverUids: ['ann'] }, members)), /in this family/);
+  assert.match(String(roundPeopleError({ giverUids: [], receiverUids: ['ann'] }, members)), /at least one/);
+  assert.match(String(roundPeopleError({ giverUids: ['ann'], receiverUids: ['ann'] }, members)), /someone else/);
+  const presents = [{ giverUid: 'kid', receiverUid: 'ann' }];
+  assert.equal(roundPeopleError(ok, members, presents), null);
+  assert.match(
+    String(roundPeopleError({ giverUids: ['bob'], receiverUids: ['ann'] }, members, presents)),
+    /stay a giver/,
+  );
+  assert.match(
+    String(roundPeopleError({ giverUids: ['kid'], receiverUids: ['bob'] }, members, presents)),
+    /stay a receiver/,
+  );
+  // A present recorded live has no giver yet.
+  assert.equal(roundPeopleError(ok, members, [{ giverUid: null, receiverUid: 'bob' }]), null);
 });

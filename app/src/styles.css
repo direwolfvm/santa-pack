@@ -1301,3 +1301,49 @@ button.danger {
   font-size: 1.35rem;
   font-weight: 800;
 }
+
+/* Choosing a round's givers and receivers (lib/round-people.js). */
+.people-picker__details {
+  flex: 1 1 100%;
+  margin-top: 6px;
+}
+.people-picker__details > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.people-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+  margin: 10px 0;
+}
+.people-picker__group {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px 12px;
+  min-width: 0;
+}
+.people-picker__group legend {
+  font-weight: 700;
+  padding: 0 6px;
+}
+.people-picker__group .muted,
+.people-picker__all {
+  margin: 0 0 8px;
+}
+.people-picker__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 4px 12px;
+}
+.people-picker__person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+  min-height: 32px;
+}
+.people-picker__person input {
+  width: auto;
+  flex: none;
+}

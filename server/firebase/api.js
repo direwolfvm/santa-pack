@@ -9,6 +9,8 @@ import {
   presentActionError,
   projectForRecorder,
   projectPresent,
+  roundPeople,
+  roundPeopleError,
   roundProgress,
   roundReport,
   STAGES,
@@ -44,6 +46,9 @@ const photoKind = z.enum(PACKAGE_PHOTO_KINDS);
 /** A new id for a gift inside a package. */
 const newGiftId = () => randomBytes(9).toString('base64url');
 
+/** A round's givers or receivers. */
+const uidList = z.array(id).max(500);
+
 const schemas = {
   displayName: z.object({ displayName: z.string().trim().min(1).max(60) }),
   guest: z.object({ displayName: z.string().trim().min(1, 'Required').max(60) }),
@@ -55,6 +60,11 @@ const schemas = {
       .regex(/^[A-Z0-9]{8}$/, 'Join codes are 8 letters and numbers.'),
   }),
   name: z.object({ name }),
+  newRound: z.object({ name, giverUids: uidList.optional(), receiverUids: uidList.optional() }),
+  roundEdit: z.union([
+    z.object({ stage: z.enum(STAGES) }).strict(),
+    z.object({ giverUids: uidList, receiverUids: uidList }).strict(),
+  ]),
   linkFamily: z.object({ framblywishFamilyId: id }),
   familyRole: z.object({ familyRole: z.enum(['member', 'manager']) }),
   stage: z.object({ stage: z.enum(STAGES) }),
@@ -164,6 +174,39 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
     return { round, ...access };
   }
 
+  /** Everyone in a family, in a steady order. @param {string} familyId */
+  async function memberUidsOf(familyId) {
+    return (await store.listMemberships(familyId)).filter((m) => m.status === 'member').map((m) => m.uid);
+  }
+
+  /** Who gives and who receives in a round. @param {import('./store.js').Round} round */
+  async function peopleIn(round) {
+    const memberUids = await memberUidsOf(round.familyId);
+    return { ...roundPeople(round, memberUids), memberUids };
+  }
+
+  /**
+   * Refuse unless they take that part in the round.
+   * @param {import('./store.js').Round} round @param {string} uid @param {'giver' | 'receiver'} part
+   */
+  async function requirePart(round, uid, part) {
+    const people = await peopleIn(round);
+    if (!people.memberUids.includes(uid)) throw new HttpError(400, 'Choose someone in this family.');
+    if (!(part === 'giver' ? people.giverUids : people.receiverUids).includes(uid)) {
+      throw new HttpError(
+        400,
+        part === 'giver' ? 'Choose one of this round’s givers.' : 'Choose one of this round’s receivers.',
+      );
+    }
+  }
+
+  /** The round a present is in. @param {{ roundId: string }} present */
+  async function roundOf(present) {
+    const round = await store.getRound(present.roundId);
+    if (!round) throw new HttpError(404, 'That gift round no longer exists.');
+    return round;
+  }
+
   /** Members' public profiles. @param {Membership[]} list */
   async function describeMembers(list) {
     const users = await store.getUsers(list.map((m) => m.uid));
@@ -213,21 +256,79 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
       return family;
     },
 
-    /** A player without an account. @param {User} user @param {string} familyId @param {string} displayName */
-    async addGuest(user, familyId, displayName) {
+    /**
+     * A player without an account. With `roundId`, they also join that round
+     * when it has its own givers and receivers (a round for everyone already
+     * includes them).
+     * @param {User} user @param {string} familyId @param {string} displayName @param {{ roundId?: string | null }} [options]
+     */
+    async addGuest(user, familyId, displayName, { roundId = null } = {}) {
       const { family } = await familyAccess(familyId, user, { manager: true });
       const guest = await store.addGuest(family.id, displayName);
       await store.audit(user.uid, 'member.guest', { familyId: family.id, uid: guest.uid });
+      if (roundId) {
+        await store.setRoundPeople(roundId, (round) => {
+          if (round.familyId !== family.id) throw new HttpError(400, 'That round is in another family.');
+          if (!round.giverUids && !round.receiverUids) return null;
+          return {
+            giverUids: [...(round.giverUids ?? []), guest.uid],
+            receiverUids: [...(round.receiverUids ?? []), guest.uid],
+          };
+        });
+      }
       return { uid: guest.uid, displayName, guest: true };
+    },
+
+    /**
+     * The givers and receivers to store for a round: null when it is simply
+     * everyone in the family, so people who join later are in it too.
+     * @param {string} familyId @param {{ giverUids?: string[], receiverUids?: string[] }} chosen
+     * @param {import('../game/rules.js').Present[]} [presents]
+     */
+    async peopleFor(familyId, chosen, presents = []) {
+      // Nothing chosen is a round for everyone, however few are in the family yet.
+      if (!chosen.giverUids && !chosen.receiverUids) return null;
+      const memberUids = await memberUidsOf(familyId);
+      const people = {
+        giverUids: [...new Set(chosen.giverUids ?? memberUids)],
+        receiverUids: [...new Set(chosen.receiverUids ?? memberUids)],
+      };
+      const refusal = roundPeopleError(people, memberUids, presents);
+      if (refusal) throw new HttpError(400, refusal);
+      const everyone = (/** @type {string[]} */ list) => memberUids.every((uid) => list.includes(uid));
+      return everyone(people.giverUids) && everyone(people.receiverUids) ? null : people;
     },
 
     /**
      * @param {User} user @param {string} familyId @param {string} roundName
      * @param {import('../game/rules.js').Stage} [stage] 'guessing' for a round recorded as it's opened.
+     * @param {{ giverUids?: string[], receiverUids?: string[] }} [chosen] Who gives and who receives; everyone by default.
      */
-    async startRound(user, familyId, roundName, stage = 'giving') {
+    async startRound(user, familyId, roundName, stage = 'giving', chosen = {}) {
       const { family } = await familyAccess(familyId, user, { manager: true });
-      return store.createRound(family.id, roundName, stage);
+      return store.createRound(family.id, roundName, stage, await setup.peopleFor(family.id, chosen));
+    },
+
+    /**
+     * Change who gives and who receives in a round.
+     * @param {User} user @param {string} roundId @param {{ giverUids: string[], receiverUids: string[] }} chosen
+     */
+    async setPeople(user, roundId, chosen) {
+      const { round } = await roundAccess(roundId, user, { manager: true });
+      // Checked here for the message, and again with the round's presents as they are when it is saved.
+      const people = await setup.peopleFor(round.familyId, chosen, await store.listPresents(round.id));
+      const memberUids = await memberUidsOf(round.familyId);
+      const updated = await store.setRoundPeople(round.id, (_current, presents) => {
+        const refusal = roundPeopleError(
+          people ?? { giverUids: memberUids, receiverUids: memberUids },
+          memberUids,
+          presents,
+        );
+        if (refusal) throw new HttpError(409, refusal);
+        return people;
+      });
+      await store.audit(user.uid, 'round.people', { roundId: round.id });
+      return updated;
     },
 
     /** @param {User} user @param {string} roundId @param {import('../game/rules.js').Stage} stage */
@@ -443,14 +544,18 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
     const user = currentUser(res);
     const { round, family, membership } = await roundAccess(param(req, 'roundId'), user);
     const counts = { added: 0, updated: 0, same: 0, merged: 0 };
-    if (round.stage !== 'giving' || !family.framblywish || membership?.status !== 'member') {
+    const people = await peopleIn(round);
+    if (
+      round.stage !== 'giving' ||
+      !family.framblywish ||
+      membership?.status !== 'member' ||
+      !people.giverUids.includes(user.uid)
+    ) {
       res.json(counts);
       return;
     }
     const { gifts } = await askFramblywish(req);
-    const players = new Set(
-      (await store.listMemberships(family.id)).filter((m) => m.status === 'member').map((m) => m.uid),
-    );
+    const players = new Set(people.receiverUids);
     /** @type {import('../game/packages.js').SentGift[]} */
     const sent = [];
     for (const gift of gifts) {
@@ -479,8 +584,8 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
   // ---- rounds ----
 
   api.post('/families/:familyId/rounds', async (req, res) => {
-    const { name: roundName } = schemas.name.parse(req.body);
-    res.status(201).json(await setup.startRound(currentUser(res), param(req, 'familyId'), roundName));
+    const { name: roundName, ...chosen } = schemas.newRound.parse(req.body);
+    res.status(201).json(await setup.startRound(currentUser(res), param(req, 'familyId'), roundName, 'giving', chosen));
   });
 
   api.get('/rounds/:roundId', async (req, res) => {
@@ -488,6 +593,10 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
     const viewer = await actorFor(req, res, family.id, isManager);
     const [presents, memberships] = await Promise.all([store.listPresents(round.id), store.listMemberships(family.id)]);
     const members = (await describeMembers(memberships)).filter((m) => m.status === 'member');
+    const people = roundPeople(
+      round,
+      members.map((m) => m.uid),
+    );
     res.json({
       round: {
         id: round.id,
@@ -496,28 +605,29 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
         name: round.name,
         stage: round.stage,
         linkedToFramblywish: Boolean(framblywish && family.framblywish),
+        giverUids: people.giverUids,
+        receiverUids: people.receiverUids,
+        // False when everyone in the family gives and receives.
+        chosenPeople: people.chosen,
       },
       me: { uid: viewer.uid, isManager, isAdmin: viewer.isAdmin, actingAsGuest: viewer.guest },
       members,
       presents: presents.map((p) => projectPresent(p, round.stage, viewer)).filter(Boolean),
-      report:
-        round.stage === 'complete'
-          ? roundReport(
-              presents,
-              members.map((m) => m.uid),
-            )
-          : null,
-      progress: roundProgress(
-        presents,
-        members.map((m) => m.uid),
-        round.stage,
-      ),
+      report: round.stage === 'complete' ? roundReport(presents, people.uids) : null,
+      progress: roundProgress(presents, round.stage === 'giving' ? people.giverUids : people.uids, round.stage),
     });
   });
 
   api.patch('/rounds/:roundId', async (req, res) => {
-    const { stage } = schemas.stage.parse(req.body);
-    res.json(await setup.moveStage(currentUser(res), param(req, 'roundId'), stage));
+    const edit = schemas.roundEdit.parse(req.body);
+    const user = currentUser(res);
+    const roundId = param(req, 'roundId');
+    if ('stage' in edit) {
+      res.json(await setup.moveStage(user, roundId, edit.stage));
+      return;
+    }
+    const { id: savedId, giverUids, receiverUids } = await setup.setPeople(user, roundId, edit);
+    res.json({ id: savedId, giverUids: giverUids ?? null, receiverUids: receiverUids ?? null });
   });
 
   api.delete('/rounds/:roundId', requireAdmin, async (req, res) => {
@@ -542,8 +652,10 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
     if (round.stage !== 'giving') throw new HttpError(409, 'Presents can only be added while the round is giving.');
     const input = schemas.newPresent.parse(req.body);
     if (input.receiverUid === actor.uid) throw new HttpError(400, "You can't give a present to yourself.");
-    if ((await store.getMembership(family.id, input.receiverUid))?.status !== 'member') {
-      throw new HttpError(400, 'The receiver must be in this family.');
+    const people = await peopleIn(round);
+    if (!people.giverUids.includes(actor.uid)) throw new HttpError(403, 'Only this round’s givers can add presents.');
+    if (!people.receiverUids.includes(input.receiverUid)) {
+      throw new HttpError(400, 'The receiver must be one of this round’s receivers.');
     }
     // Each giver wraps one package per person: a second gift for them goes in the same one.
     const {
@@ -644,8 +756,8 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
     const actor = await actorFor(req, res, present.familyId, isManager);
     if (guessUid !== null) {
       if (guessUid === actor.uid) throw new HttpError(400, "You can't guess yourself.");
-      if ((await store.getMembership(present.familyId, guessUid))?.status !== 'member') {
-        throw new HttpError(400, 'Guess someone in this family.');
+      if (!(await peopleIn(await roundOf(present))).giverUids.includes(guessUid)) {
+        throw new HttpError(400, 'Guess one of this round’s givers.');
       }
     }
     await store.consumeRateLimit(`guess:${currentUser(res).uid}`, 60, 60 * 60_000);
@@ -704,13 +816,6 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
     return [...new Set([...openers(presents), ...previous, ...memberUids])].filter((uid) => members.has(uid));
   }
 
-  /** A family member, for receivers, guesses and givers. @param {string} familyId @param {string} uid */
-  async function requireMember(familyId, uid) {
-    if ((await store.getMembership(familyId, uid))?.status !== 'member') {
-      throw new HttpError(400, 'Choose someone in this family.');
-    }
-  }
-
   /** The recorder: always a manager of the family, checked before this is used. @param {User} user */
   const recorderOf = (user) => ({ uid: user.uid, isAdmin: user.role === 'admin', isManager: true });
 
@@ -748,14 +853,24 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
         store.listMemberships(family.id),
       ]);
       const members = (await describeMembers(memberships)).filter((m) => m.status === 'member');
+      const people = roundPeople(
+        round,
+        members.map((m) => m.uid),
+      );
       return {
-        round: { id: round.id, familyId: family.id, familyName: family.name, name: round.name, stage: round.stage },
+        round: {
+          id: round.id,
+          familyId: family.id,
+          familyName: family.name,
+          name: round.name,
+          stage: round.stage,
+          giverUids: people.giverUids,
+          receiverUids: people.receiverUids,
+          chosenPeople: people.chosen,
+        },
         members,
-        order: await openingOrder(
-          round,
-          presents,
-          members.map((m) => m.uid),
-        ),
+        // The people who open gifts, in the order they usually do.
+        order: await openingOrder(round, presents, people.receiverUids),
         me: { seesNames: viewer.isAdmin, assistant: Boolean(assistant) && !family.sample },
         presents: presents.map((p) => projectForRecorder(p, viewer)),
       };
@@ -772,10 +887,10 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
      */
     async opened(user, roundId, input, { match = false } = {}) {
       const { round, family } = await roundAccess(roundId, user, { manager: true });
-      await requireMember(family.id, input.receiverUid);
+      await requirePart(round, input.receiverUid, 'receiver');
       if (input.guessUid) {
         if (input.guessUid === input.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
-        await requireMember(family.id, input.guessUid);
+        await requirePart(round, input.guessUid, 'giver');
       }
       let presentId = input.presentId;
       if (!presentId && match && input.name) {
@@ -838,7 +953,7 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
       }
       if (edit.guessUid) {
         if (edit.guessUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
-        await requireMember(present.familyId, edit.guessUid);
+        await requirePart(await roundOf(present), edit.guessUid, 'giver');
       }
       const { name: renamed, ...rest } = edit;
       return recordChange(user, present.id, (current) => ({
@@ -858,11 +973,11 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
       const settingGiver = present.recorded && input.giverUid !== undefined;
       if (settingGiver) {
         if (input.giverUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
-        await requireMember(present.familyId, /** @type {string} */ (input.giverUid));
+        await requirePart(await roundOf(present), /** @type {string} */ (input.giverUid), 'giver');
       }
       if (input.guessUid) {
         if (input.guessUid === present.receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
-        await requireMember(present.familyId, input.guessUid);
+        await requirePart(await roundOf(present), input.guessUid, 'giver');
       }
       const now = new Date().toISOString();
       const revealed = await recordChange(user, present.id, (current) => {
@@ -886,8 +1001,8 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
      * @param {{ presentId: string, guessUid: string | null }[]} guesses
      */
     async guesses(user, roundId, receiverUid, guesses) {
-      const { round, family } = await roundAccess(roundId, user, { manager: true });
-      await requireMember(family.id, receiverUid);
+      const { round } = await roundAccess(roundId, user, { manager: true });
+      await requirePart(round, receiverUid, 'receiver');
       const theirs = new Map(
         (await store.listPresents(round.id)).filter((p) => p.receiverUid === receiverUid).map((p) => [p.id, p]),
       );
@@ -897,7 +1012,7 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
         if (present.revealedAt) throw new HttpError(409, 'That present has already been revealed.');
         if (guessUid === receiverUid) throw new HttpError(400, 'Nobody gives themselves a present.');
       }
-      for (const uid of new Set(guesses.map((g) => g.guessUid))) if (uid) await requireMember(family.id, uid);
+      for (const uid of new Set(guesses.map((g) => g.guessUid))) if (uid) await requirePart(round, uid, 'giver');
       const saved = [];
       for (const { presentId, guessUid } of guesses) {
         saved.push(
@@ -918,8 +1033,8 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
      * @param {{ presentId: string, giverUid?: string, guessUid?: string | null }[]} [entries]
      */
     async revealPerson(user, roundId, receiverUid, entries = []) {
-      const { round, family } = await roundAccess(roundId, user, { manager: true });
-      await requireMember(family.id, receiverUid);
+      const { round } = await roundAccess(roundId, user, { manager: true });
+      await requirePart(round, receiverUid, 'receiver');
       const waiting = (await store.listPresents(round.id))
         .filter((p) => p.receiverUid === receiverUid && p.openedAt && !p.revealedAt)
         .sort((a, b) => String(a.openedAt).localeCompare(String(b.openedAt)));
@@ -941,7 +1056,7 @@ export function createApi({ store, photos, framblywish, assistant, sampleFamily 
       }
       if (missing.length) throw new HttpError(400, `Who was it from? Still needed for: ${missing.join(', ')}.`);
       if (people.has(receiverUid)) throw new HttpError(400, 'Nobody gives themselves a present.');
-      for (const uid of people) await requireMember(family.id, uid);
+      for (const uid of people) await requirePart(round, uid, 'giver');
       const revealed = [];
       for (const present of waiting) {
         const { giverUid, guessUid } = said.get(present.id) ?? {};

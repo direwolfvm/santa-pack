@@ -1,6 +1,7 @@
 import '../styles.css';
 import { api } from '../lib/api.js';
 import { h, param, replace } from '../lib/dom.js';
+import { peoplePicker } from '../lib/round-people.js';
 import { renderShell, requireSignedIn, showPageError } from '../lib/shell.js';
 import { announce, confirmDialog, emptyState, onSubmit, stageBadge, table, withBusy } from '../lib/ui.js';
 
@@ -221,6 +222,7 @@ async function load() {
         ),
       ),
     );
+    const roundPeople = peoplePicker(view.members);
     const roundForm = h(
       'form',
       { class: 'inline-form', id: 'roundForm' },
@@ -237,6 +239,17 @@ async function load() {
         }),
       ),
       h('button', { type: 'submit' }, 'Start round'),
+      h(
+        'details',
+        { class: 'people-picker__details', id: 'roundPeople' },
+        h('summary', null, 'Choose who gives and who receives'),
+        h(
+          'p',
+          { class: 'muted' },
+          'Everyone gives and receives unless you change it here, for example so the grandchildren give and the grown-ups guess.',
+        ),
+        roundPeople.element,
+      ),
     );
     const guestForm = h(
       'form',
@@ -256,7 +269,7 @@ async function load() {
     });
     onSubmit(roundForm, async ({ name }) => {
       /** @type {Round} */
-      const round = await api(`${base}/rounds`, { method: 'POST', body: { name } });
+      const round = await api(`${base}/rounds`, { method: 'POST', body: { name, ...roundPeople.value() } });
       window.location.assign(`/round.html?id=${encodeURIComponent(round.id)}`);
     });
     sections.push(
