@@ -81,6 +81,59 @@ export function guessedRight(present) {
   return present.guessUid && present.giverUid ? present.guessUid === present.giverUid : null;
 }
 
+/**
+ * Who gives and who receives in a round. Usually everyone in the family does
+ * both. A round can instead name its givers and its receivers, such as the
+ * grandchildren giving to the grown-ups: givers wrap presents and are the
+ * names to guess from; receivers get presents, guess and reveal. People who
+ * have left the family drop out.
+ *
+ * @param {{ giverUids?: string[] | null, receiverUids?: string[] | null }} round
+ * @param {string[]} memberUids
+ */
+export function roundPeople(round, memberUids) {
+  const members = new Set(memberUids);
+  /** @param {string[] | null | undefined} list */
+  const pick = (list) => (list ? memberUids.filter((uid) => list.includes(uid) && members.has(uid)) : [...memberUids]);
+  const giverUids = pick(round.giverUids);
+  const receiverUids = pick(round.receiverUids);
+  return {
+    giverUids,
+    receiverUids,
+    /** Everyone taking part, in the family's order. */
+    uids: memberUids.filter((uid) => giverUids.includes(uid) || receiverUids.includes(uid)),
+    /** False when everyone in the family gives and receives. */
+    chosen: Boolean(round.giverUids || round.receiverUids),
+  };
+}
+
+/**
+ * Why these can't be a round's givers and receivers, or null when they can.
+ * Nobody with a present in the round can be taken out of it.
+ *
+ * @param {{ giverUids: string[], receiverUids: string[] }} people
+ * @param {string[]} memberUids
+ * @param {Pick<Present, 'giverUid' | 'receiverUid'>[]} [presents]
+ * @returns {string | null}
+ */
+export function roundPeopleError(people, memberUids, presents = []) {
+  const { giverUids, receiverUids } = people;
+  if ([...giverUids, ...receiverUids].some((uid) => !memberUids.includes(uid))) {
+    return 'Choose people in this family.';
+  }
+  if (!giverUids.length || !receiverUids.length) return 'A round needs at least one giver and one receiver.';
+  if (giverUids.length === 1 && receiverUids.length === 1 && giverUids[0] === receiverUids[0]) {
+    return 'A round needs someone to give to someone else.';
+  }
+  if (presents.some((p) => p.giverUid && !giverUids.includes(p.giverUid))) {
+    return 'Someone who has already wrapped a present in this round must stay a giver.';
+  }
+  if (presents.some((p) => !receiverUids.includes(p.receiverUid))) {
+    return 'Someone who already has a present in this round must stay a receiver.';
+  }
+  return null;
+}
+
 /** Stage changes a manager may make: forward one step, or back one step to reopen. */
 const STAGE_MOVES = /** @type {Record<Stage, Stage[]>} */ ({
   giving: ['guessing'],

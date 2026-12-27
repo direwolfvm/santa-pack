@@ -10,7 +10,8 @@ import { HttpError } from '../http.js';
  *   families/{id}                    { name, joinCode, createdAt, sample? }  (sample: someone's own example family)
  *   memberships/{familyId}_{uid}     { familyId, uid, status: 'pending'|'member', familyRole: 'member'|'manager', createdAt,
  *                                      kind?: 'guest', displayName? }  (guests: uid 'guest-…', no account)
- *   rounds/{id}                      { familyId, name, stage, createdAt }
+ *   rounds/{id}                      { familyId, name, stage, createdAt, giverUids?, receiverUids? }
+ *                                    (who gives and who receives; without them, everyone in the family does both)
  *   presents/{id}                    { roundId, familyId, giverUid, receiverUid, gifts: Gift[], sourceGiftIds, cloakedName, guessUid,
  *                                      revealedAt, openedAt?, recorded?, photos?, createdAt }  (one wrapped package)
  *                                    Older presents hold a single gift as name, description, sourceGiftId, source and
@@ -30,7 +31,8 @@ import { HttpError } from '../http.js';
  *   `sample`: an example family made for one person (server/sample/). Nobody can join it.
  * @typedef {{ familyId: string, uid: string, status: 'pending' | 'member', familyRole: 'member' | 'manager', createdAt: string, kind?: 'guest', displayName?: string }} Membership
  *   Guests (kind 'guest') are players without an account; their uid is 'guest-…' and managers play for them.
- * @typedef {{ id: string, familyId: string, name: string, stage: Stage, createdAt: string }} Round
+ * @typedef {{ giverUids: string[], receiverUids: string[] }} RoundPeople
+ * @typedef {{ id: string, familyId: string, name: string, stage: Stage, createdAt: string, giverUids?: string[] | null, receiverUids?: string[] | null }} Round
  */
 
 // No 0/O or 1/I/L, so codes are easy to read aloud.
@@ -304,7 +306,8 @@ export function createStore(db) {
 
     /**
      * Link a family to a Framblywish family and add its people. Existing
-     * members keep their role; nobody is removed.
+     * members keep their role; nobody is removed. When an already linked
+     * family is updated, its rounds keep the people they had.
      * @param {string} familyId @param {{ id: string, name: string }} linked
      * @param {{ uid: string, name: string, guest: boolean }[]} people
      * @returns {Promise<number>} how many people were added
@@ -315,6 +318,9 @@ export function createStore(db) {
         const records = people.map((p) => users.doc(p.uid));
         const seatSnaps = seats.length ? await tx.getAll(...seats) : [];
         const userSnaps = records.length ? await tx.getAll(...records) : [];
+        const current = await tx.get(memberships.where('familyId', '==', familyId));
+        const open = await tx.get(rounds.where('familyId', '==', familyId));
+        const linkedBefore = Boolean((await tx.get(families.doc(familyId))).data()?.framblywish);
         let added = 0;
         people.forEach((person, i) => {
           const displayName = person.name.slice(0, 60);
@@ -323,7 +329,10 @@ export function createStore(db) {
           }
           const seat = seatSnaps[i].data();
           if (seat) {
-            if (seat.status === 'pending') tx.update(seats[i], { status: 'member' });
+            if (seat.status === 'pending') {
+              added += 1;
+              tx.update(seats[i], { status: 'member' });
+            }
             return;
           }
           added += 1;
@@ -336,6 +345,18 @@ export function createStore(db) {
             ...(person.guest ? { kind: 'guest', displayName } : {}),
           });
         });
+        // The first link fills the family, rounds and all. After that, people
+        // brought over don't land in rounds already going: a round that was
+        // for everyone keeps the people it had, and a manager can add to it.
+        if (added && linkedBefore) {
+          const before = current.docs
+            .map((doc) => /** @type {Membership} */ (doc.data()))
+            .filter((m) => m.status === 'member')
+            .map((m) => m.uid);
+          for (const doc of open.docs) {
+            if (!doc.data().giverUids) tx.update(doc.ref, { giverUids: before, receiverUids: before });
+          }
+        }
         tx.update(families.doc(familyId), { framblywish: linked });
         return added;
       });
@@ -348,10 +369,14 @@ export function createStore(db) {
 
     // ---- rounds ----
 
-    /** @param {string} familyId @param {string} name @param {Stage} [stage] @returns {Promise<Round>} */
-    async createRound(familyId, name, stage = 'giving') {
+    /**
+     * @param {string} familyId @param {string} name @param {Stage} [stage]
+     * @param {RoundPeople | null} [people] Who gives and who receives; without it, everyone in the family.
+     * @returns {Promise<Round>}
+     */
+    async createRound(familyId, name, stage = 'giving', people = null) {
       const ref = rounds.doc();
-      const round = { familyId, name, stage, createdAt: now() };
+      const round = { familyId, name, stage, createdAt: now(), ...(people ?? {}) };
       await ref.create(round);
       return { id: ref.id, ...round };
     },
@@ -383,6 +408,24 @@ export function createStore(db) {
         check(round);
         tx.update(ref, { stage });
         return { ...round, stage };
+      });
+    },
+
+    /**
+     * Change who gives and who receives, checking against the round's
+     * presents inside the transaction. Null means everyone in the family.
+     * @param {string} id
+     * @param {(round: Round, presents: Present[]) => RoundPeople | null} decide throws to refuse
+     */
+    async setRoundPeople(id, decide) {
+      const ref = rounds.doc(id);
+      return db.runTransaction(async (tx) => {
+        const round = /** @type {Round | null} */ (withId(await tx.get(ref)));
+        if (!round) throw new HttpError(404, 'That gift round no longer exists.');
+        const inRound = (await tx.get(presents.where('roundId', '==', id))).docs.map(asPresent);
+        const people = decide(round, inRound) ?? { giverUids: null, receiverUids: null };
+        tx.update(ref, people);
+        return { ...round, ...people };
       });
     },
 

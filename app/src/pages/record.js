@@ -29,7 +29,7 @@ import { announce, confirmDialog, emptyState, stageBadge, table, withBusy } from
  *   giverUid?: string | null, correct?: boolean | null,
  * }} RecPresent
  * @typedef {{
- *   round: { id: string, familyId: string, familyName: string, name: string, stage: Stage },
+ *   round: { id: string, familyId: string, familyName: string, name: string, stage: Stage, giverUids: string[] },
  *   members: Member[], order: string[], presents: RecPresent[], me: { seesNames: boolean, assistant: boolean },
  * }} Recording
  * @typedef {'opening' | 'reveal'} Step
@@ -86,9 +86,19 @@ const nameOf = (uid) => rec.members.find((m) => m.uid === uid)?.displayName ?? '
 const openedInOrder = () =>
   rec.presents.filter((p) => p.openedAt).sort((a, b) => String(a.openedAt).localeCompare(String(b.openedAt)));
 
-/** Members in the usual opening order. */
+/** The round's receivers, in the usual opening order. */
 const peopleInOrder = () =>
   rec.order.map((uid) => rec.members.find((m) => m.uid === uid)).filter((m) => m !== undefined);
+
+/** The round's givers, to guess and reveal from: those who also open first, in that order. */
+const giversInOrder = () => {
+  const givers = rec.members.filter((m) => rec.round.giverUids.includes(m.uid));
+  const place = (/** @type {Member} */ m) => {
+    const index = rec.order.indexOf(m.uid);
+    return index < 0 ? rec.order.length : index;
+  };
+  return givers.sort((a, b) => place(a) - place(b));
+};
 
 /** @param {string} uid */
 const unopenedFor = (uid) => rec.presents.filter((p) => p.receiverUid === uid && !p.openedAt);
@@ -106,14 +116,16 @@ function nextOpener() {
 }
 
 /**
+ * Choose a giver (for a guess or a reveal), or with `openers`, who is opening.
  * @param {string} id @param {string} label @param {(m: Member) => boolean} [include]
  * @param {(pick: import('../lib/typeahead.js').Pick | null) => void} [onPick]
+ * @param {{ openers?: boolean }} [options]
  */
-function personPicker(id, label, include = () => true, onPick = () => {}) {
+function personPicker(id, label, include = () => true, onPick = () => {}, { openers = false } = {}) {
   return typeahead({
     id,
     label,
-    options: () => peopleInOrder().filter(include).map(personOption),
+    options: () => (openers ? peopleInOrder() : giversInOrder()).filter(include).map(personOption),
     onPick,
   });
 }
@@ -260,17 +272,23 @@ function openingSection() {
     },
   });
   const guess = personPicker('guess', 'Their guess (optional)', (m) => m.uid !== person.selected?.value);
-  const person = personPicker('opener', 'Who’s opening?', undefined, (pick) => {
-    const count = pick ? unopenedFor(pick.value).length : 0;
-    giftHint.textContent = !pick
-      ? ''
-      : count
-        ? `${count} ${count === 1 ? 'gift' : 'gifts'} for ${pick.label} in the app. Pick one${rec.me.seesNames ? '' : ' by its shapes'}, or type what it is.`
-        : `No gifts for ${pick.label} in the app. Type what it is.`;
-    gift.set(null);
-    guess.set(null);
-    if (pick) gift.focus();
-  });
+  const person = personPicker(
+    'opener',
+    'Who’s opening?',
+    undefined,
+    (pick) => {
+      const count = pick ? unopenedFor(pick.value).length : 0;
+      giftHint.textContent = !pick
+        ? ''
+        : count
+          ? `${count} ${count === 1 ? 'gift' : 'gifts'} for ${pick.label} in the app. Pick one${rec.me.seesNames ? '' : ' by its shapes'}, or type what it is.`
+          : `No gifts for ${pick.label} in the app. Type what it is.`;
+      gift.set(null);
+      guess.set(null);
+      if (pick) gift.focus();
+    },
+    { openers: true },
+  );
   if (next) person.set(personOption(next));
   person.input.setAttribute('data-autofocus', '');
 

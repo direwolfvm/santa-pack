@@ -1,6 +1,7 @@
 import '../styles.css';
 import { api } from '../lib/api.js';
 import { h, param, replace } from '../lib/dom.js';
+import { peoplePicker } from '../lib/round-people.js';
 import { renderShell, requireSignedIn, showPageError } from '../lib/shell.js';
 import { photoSlot, removePhoto, uploadPhoto } from '../lib/photos.js';
 import { shapeName } from '../../../server/game/shapes.js';
@@ -37,7 +38,10 @@ import {
  * @typedef {{ uid: string, giving: number, receiving?: number, guessedRight?: number }} PersonProgress
  * @typedef {{ totals: { presents: number, guessed: number, revealed: number }, people: PersonProgress[] }} Progress
  * @typedef {{
- *   round: { id: string, familyId: string, familyName: string, name: string, stage: Stage, linkedToFramblywish: boolean },
+ *   round: {
+ *     id: string, familyId: string, familyName: string, name: string, stage: Stage, linkedToFramblywish: boolean,
+ *     giverUids: string[], receiverUids: string[], chosenPeople: boolean,
+ *   },
  *   me: { uid: string, isManager: boolean, isAdmin: boolean, actingAsGuest: boolean },
  *   members: Member[],
  *   presents: PresentView[],
@@ -166,12 +170,65 @@ async function load() {
       h('a', { href: `/family.html?id=${encodeURIComponent(round.familyId)}` }, `Back to ${round.familyName}`),
     ),
   ];
+  const giving = round.giverUids.includes(me.uid);
+  const receiving = round.receiverUids.includes(me.uid);
   if (me.isManager) sections.push(playingAsPicker(), stageControls());
-  if (round.stage === 'giving') sections.push(givingSection());
-  if (round.stage === 'guessing') sections.push(guessingSection(), myGiftsSection());
+  if (round.chosenPeople) sections.push(whoIsPlaying(giving, receiving));
+  if (round.stage === 'giving' && giving) sections.push(givingSection());
+  if (round.stage === 'guessing') sections.push(receiving ? guessingSection() : null, giving ? myGiftsSection() : null);
   if (round.stage === 'complete') sections.push(revealSection());
   sections.push(progressSection());
   replace(shell.body, ...sections);
+}
+
+/**
+ * In a round where not everyone gives and receives: who does what, and what
+ * that means for the person looking.
+ * @param {boolean} giving @param {boolean} receiving
+ */
+function whoIsPlaying(giving, receiving) {
+  const { round, me } = view;
+  /** @param {string[]} uids */
+  const names = (uids) => uids.map(nameOf).join(', ');
+  const who = me.actingAsGuest ? `${nameOf(me.uid)} is` : 'You’re';
+  const part =
+    giving && receiving
+      ? `${who} giving and receiving.`
+      : giving
+        ? `${who} giving in this round, not receiving.`
+        : receiving
+          ? `${who} receiving in this round, not giving${round.stage === 'giving' ? ': there’s nothing to do until the guessing starts' : ''}.`
+          : `${who} not giving or receiving in this round.`;
+  return h(
+    'section',
+    { class: 'panel', id: 'whoIsPlaying', 'aria-labelledby': 'who-heading' },
+    h('h2', { id: 'who-heading' }, 'Who’s playing'),
+    h('p', null, h('strong', null, 'Giving: '), names(round.giverUids)),
+    h('p', null, h('strong', null, 'Receiving: '), names(round.receiverUids)),
+    h('p', { class: 'muted' }, part),
+  );
+}
+
+/** For managers: who gives and who receives in this round. */
+function peopleControls() {
+  const { round } = view;
+  const picker = peoplePicker(view.members, round);
+  const save = h('button', { type: 'button', class: 'secondary' }, 'Save people');
+  save.addEventListener('click', () =>
+    withBusy(save, async () => {
+      await api(roundPath, { method: 'PATCH', body: picker.value() });
+      announce('Saved who gives and who receives.');
+      await load();
+    }),
+  );
+  return h(
+    'details',
+    { class: 'people-picker__details', id: 'roundPeople' },
+    h('summary', null, 'Who gives and who receives'),
+    h('p', { class: 'muted' }, 'Anyone who already has a present in this round, given or received, has to stay in it.'),
+    picker.element,
+    save,
+  );
 }
 
 /** For managers: play as yourself or as a family member without an account. */
@@ -231,6 +288,7 @@ function stageControls() {
     h('h2', { id: 'stage-heading' }, 'Round controls'),
     h('p', { class: 'muted' }, 'As a manager you move the round along. You still can’t peek at anyone’s gifts.'),
     h('div', { class: 'stage-controls' }, buttons),
+    peopleControls(),
     stage !== 'complete'
       ? h(
           'p',
@@ -246,7 +304,7 @@ function stageControls() {
 
 function givingSection() {
   const mine = view.presents.filter((p) => p.giverUid === view.me.uid);
-  const others = view.members.filter((m) => m.uid !== view.me.uid);
+  const others = view.members.filter((m) => view.round.receiverUids.includes(m.uid) && m.uid !== view.me.uid);
   /** @param {string} uid */
   const packageFor = (uid) => mine.find((p) => p.receiverUid === uid);
 
@@ -428,7 +486,7 @@ function givingSection() {
 
 function guessingSection() {
   const forMe = view.presents.filter((p) => p.receiverUid === view.me.uid);
-  const suspects = view.members.filter((m) => m.uid !== view.me.uid);
+  const suspects = view.members.filter((m) => view.round.giverUids.includes(m.uid) && m.uid !== view.me.uid);
 
   const cards = forMe.map((present) => {
     const card = h('article', { class: 'present-card' }, h('h3', null, present.cloakedName || 'A mystery package'));
@@ -682,7 +740,7 @@ function framblywishButton() {
  * @param {{ saySo?: boolean }} [options] saySo: announce it even when nothing changed.
  */
 async function importGifts({ saySo = false } = {}) {
-  if (view.round.stage !== 'giving' || view.me.actingAsGuest) return;
+  if (view.round.stage !== 'giving' || view.me.actingAsGuest || !view.round.giverUids.includes(view.me.uid)) return;
   try {
     /** @type {{ added: number, updated: number, merged: number }} */
     const { added, updated, merged } = await api(`${roundPath}/import`, { method: 'POST', body: {} });

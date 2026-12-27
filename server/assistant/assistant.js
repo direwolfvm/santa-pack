@@ -26,7 +26,8 @@ import { HttpError } from '../http.js';
  * @typedef {{
  *   recording: {
  *     view(user: User, roundId: string): Promise<{
- *       round: { id: string, familyId: string, familyName: string, name: string, stage: Stage },
+ *       round: { id: string, familyId: string, familyName: string, name: string, stage: Stage,
+ *         giverUids?: string[], receiverUids?: string[], chosenPeople?: boolean },
  *       members: Person[], presents: Recorded[],
  *     }>,
  *     opened(user: User, roundId: string,
@@ -43,8 +44,10 @@ import { HttpError } from '../http.js';
  *       family: { id: string, name: string }, members: Person[], rounds: { id: string, name: string, stage: Stage }[],
  *     }>,
  *     createFamily(user: User, name: string, options?: { join?: boolean }): Promise<{ id: string, name: string }>,
- *     addGuest(user: User, familyId: string, displayName: string): Promise<{ uid: string, displayName: string }>,
- *     startRound(user: User, familyId: string, name: string, stage?: Stage): Promise<{ id: string, name: string }>,
+ *     addGuest(user: User, familyId: string, displayName: string,
+ *       options?: { roundId?: string | null }): Promise<{ uid: string, displayName: string }>,
+ *     startRound(user: User, familyId: string, name: string, stage?: Stage,
+ *       chosen?: { giverUids?: string[], receiverUids?: string[] }): Promise<{ id: string, name: string }>,
  *     moveStage(user: User, roundId: string, stage: Stage): Promise<{ id: string, stage: Stage }>,
  *   },
  * }} Ops
@@ -76,6 +79,7 @@ The state below lists the family's people (ids like p1) and the round's gifts (i
 People:
 - Wherever a tool takes a person, give their id from the state. Match names loosely (nicknames, first names, typos: "Dave" is "David", "sara" is "Sarah").
 - "I" and "me" are the person marked as "you", if any. "She", "he" and "they" are whoever was just talked about.
+- Usually everyone in the family both gives and receives. When the round in the state lists "givers" and "receivers" (for example the grandchildren giving to the grown-ups), only receivers open gifts and guess, and a guess or a giver is always one of the givers. A name that fits one person on the right side means that person.
 - If someone named isn't in the family yet, give their name in place of an id and they are added. New people are normal, especially in a family being built as you go: don't ask first. Only ask when a name could be two people already in the family.
 
 Gifts: everything said about a gift goes through the record tool, with one entry for each gift. One call can hold many gifts for many people, so a whole sheet is one call.
@@ -96,7 +100,7 @@ Other tools:
 Questions: answer from the state, briefly. Who hasn't opened anything, what is still waiting for its reveal, what someone guessed, and the score so far (the scores in the state) are all things you can answer. You can't see who gave a gift before it is revealed, and you may not see what an unopened gift is: say so if asked.
 
 Setting up as you go:
-- Recording needs a round that is "guessing". If there is no round and they start describing gifts, start one with start_round (use a name they gave, or one like "Christmas 2026" from today's date) and carry on. If the round is "giving", ask before moving it to guessing, because givers can then no longer change their gifts. If it is "complete", say so.
+- Recording needs a round that is "guessing". If there is no round and they start describing gifts, start one with start_round (use a name they gave, or one like "Christmas 2026" from today's date) and carry on. Give start_round giverIds and receiverIds only when they say who gives and who receives ("the kids are giving to the adults"); otherwise leave both out, and everyone does both. If the round is "giving", ask before moving it to guessing, because givers can then no longer change their gifts. If it is "complete", say so.
 - "We're done", "that's everything" or "finish the round": call set_stage with complete. Don't work out yourself whether the round is ready: the app checks, and tells you what is still waiting. Pass that on.
 - With no family yet, create_family when they name one; ask for the name if they haven't.
 
@@ -230,8 +234,27 @@ const TOOLS = {
   },
   start_round: {
     description: 'Start a new gift round in this family, ready to record (guessing).',
-    input: z.object({ name: z.string().trim().min(1).max(120) }),
-    parameters: props({ name: text('The round’s name, like "Christmas 2026".') }, ['name']),
+    input: z.object({
+      name: z.string().trim().min(1).max(120),
+      giverIds: z.array(z.string().trim().min(1).max(60)).min(1).max(200).optional(),
+      receiverIds: z.array(z.string().trim().min(1).max(60)).min(1).max(200).optional(),
+    }),
+    parameters: props(
+      {
+        name: text('The round’s name, like "Christmas 2026".'),
+        giverIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Who gives, when not everyone does: ids, or names of new people. Leave out for everyone.',
+        },
+        receiverIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Who receives and guesses, when not everyone does. Leave out for everyone.',
+        },
+      },
+      ['name'],
+    ),
   },
   set_stage: {
     description:
@@ -417,7 +440,16 @@ class Session {
         family: { name: view.round.familyName },
         you: this.names.has(user.uid) ? this.people.short(user.uid) : null,
         people,
-        round: { name: view.round.name, stage: view.round.stage },
+        round: {
+          name: view.round.name,
+          stage: view.round.stage,
+          ...(view.round.chosenPeople
+            ? {
+                givers: (view.round.giverUids ?? []).map((uid) => this.people.short(uid)),
+                receivers: (view.round.receiverUids ?? []).map((uid) => this.people.short(uid)),
+              }
+            : {}),
+        },
         gifts: [...view.presents]
           .sort((a, b) => String(a.openedAt ?? '').localeCompare(String(b.openedAt ?? '')))
           .map((p) => this.seeGift(p)),
@@ -493,7 +525,7 @@ class Session {
         `More than one person is called ${value}: ${close.map(([uid]) => this.people.short(uid)).join(', ')}. Ask which.`,
       );
     }
-    const guest = await this.ops.setup.addGuest(this.user, this.family(), value);
+    const guest = await this.ops.setup.addGuest(this.user, this.family(), value, { roundId: this.roundId });
     this.seePeople([guest]);
     this.actions.push({ text: `Added ${guest.displayName} to the family.` });
     return guest.uid;
@@ -754,9 +786,26 @@ class Session {
     return { person: { id: this.people.short(uid), name: this.nameOf(uid) } };
   }
 
-  /** @param {{ name: string }} input */
-  async start_round({ name }) {
-    const round = await this.ops.setup.startRound(this.user, this.family(), name, 'guessing');
+  /** @param {{ name: string, giverIds?: string[], receiverIds?: string[] }} input */
+  async start_round({ name, giverIds, receiverIds }) {
+    const familyId = this.family();
+    // New people are added to the family first; nobody is in a round yet.
+    const before = this.roundId;
+    this.roundId = null;
+    /** @param {string[] | undefined} list */
+    const uids = async (list) => {
+      if (!list) return undefined;
+      const found = [];
+      for (const value of list) found.push(await this.person(value));
+      return found;
+    };
+    let chosen;
+    try {
+      chosen = { giverUids: await uids(giverIds), receiverUids: await uids(receiverIds) };
+    } finally {
+      this.roundId = before;
+    }
+    const round = await this.ops.setup.startRound(this.user, familyId, name, 'guessing', chosen);
     this.roundId = round.id;
     this.presents.clear();
     this.actions.push({ text: `Started the round “${round.name}”.` });
