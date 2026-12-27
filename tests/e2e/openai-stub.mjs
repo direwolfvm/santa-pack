@@ -23,7 +23,7 @@ function answer(messages) {
   // After its tool calls, the "model" says what the app told it.
   if (last.role === 'tool') {
     const results = messages.filter((m) => m.role === 'tool').map((m) => JSON.parse(m.content ?? '{}'));
-    const failed = results.find((r) => r.error);
+    const failed = results.flatMap((r) => r.results ?? [r]).find((r) => r.error);
     // Starting a family is followed by starting its round.
     if (results.length === 1 && results[0].family)
       return { content: null, tool_calls: [call('start_round', { name: 'Christmas 2026' })] };
@@ -36,7 +36,7 @@ function answer(messages) {
     name;
   /** @param {string} name */
   const gift = (name) =>
-    (state.gifts ?? []).find((/** @type {{ name?: string }} */ g) => g.name?.toLowerCase() === name.toLowerCase())?.id;
+    (state.gifts ?? []).find((/** @type {{ name?: string }} */ g) => g.name?.toLowerCase() === name.toLowerCase());
 
   let m;
   if ((m = /^we(?:’|')re the (.+?) family/i.exec(text)))
@@ -45,12 +45,19 @@ function answer(messages) {
     return {
       content: null,
       tool_calls: [
-        call('record_opened', { personId: who(m[1]), giftName: m[2], ...(m[3] ? { guessId: who(m[3]) } : {}) }),
+        call('record', {
+          entries: [{ personId: who(m[1]), giftName: m[2], ...(m[3] ? { guessId: who(m[3]) } : {}) }],
+        }),
       ],
     };
   }
   if ((m = /^the (.+?) was from (\w+)$/i.exec(text))) {
-    return { content: null, tool_calls: [call('reveal', { giftId: gift(m[1]) ?? 'g0', giverId: who(m[2]) })] };
+    const found = gift(m[1]);
+    if (!found) return { content: 'I’m not sure which gift that is.' };
+    return {
+      content: null,
+      tool_calls: [call('record', { entries: [{ personId: found.for, giftId: found.id, giverId: who(m[2]) }] })],
+    };
   }
   if (/finish/i.test(text)) return { content: null, tool_calls: [call('set_stage', { stage: 'complete' })] };
   return { content: 'I’m not sure what to record from that.' };

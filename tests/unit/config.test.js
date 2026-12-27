@@ -70,7 +70,7 @@ test('the recording assistant is off without a key, and on with one', () => {
     loadConfig({ ...firebase, OPENAI_API_KEY: 'k', OPENAI_BASE_URL: 'http://127.0.0.1:4275/v1/' }).openai,
     {
       apiKey: 'k',
-      model: 'gpt-5.4-mini',
+      model: 'gpt-5.5',
       baseUrl: 'http://127.0.0.1:4275/v1',
     },
   );

@@ -16,7 +16,7 @@ if (!apiKey) {
   console.error('Set OPENAI_API_KEY to run the sample.');
   process.exit(1);
 }
-const model = process.env.OPENAI_MODEL ?? 'gpt-5.4-mini';
+const model = process.env.OPENAI_MODEL ?? 'gpt-5.5';
 const llm = createOpenAi({ apiKey, model, baseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1' });
 const h = await startHarness({ assistant: createAssistant({ llm }) });
 
