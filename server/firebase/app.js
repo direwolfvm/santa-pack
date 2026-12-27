@@ -20,6 +20,7 @@ const SAMPLE_PHOTO_DIR = fileURLToPath(new URL('../sample/photos/', import.meta.
  * @param {import('./store.js').Store} deps.store
  * @param {import('./photos.js').PhotoStore} deps.photos
  * @param {import('./framblywish.js').Framblywish} [deps.framblywish] Without it, nothing is brought over.
+ * @param {import('../assistant/assistant.js').Assistant} [deps.assistant] Recording by chat. Without it, the forms only.
  * @param {boolean} [deps.sampleFamily] Give each person their own example family on their first visit.
  * @param {import('firebase-admin/auth').TenantAwareAuth} deps.auth
  * @param {{ apiKey: string, authDomain: string, projectId: string, tenantId: string }} deps.webConfig
@@ -32,6 +33,7 @@ export default function createFirebaseApp({
   store,
   photos,
   framblywish,
+  assistant,
   sampleFamily = false,
   auth,
   webConfig,
@@ -67,7 +69,7 @@ export default function createFirebaseApp({
     express.raw({ type: PHOTO_TYPES, limit: MAX_PHOTO_BYTES }),
   );
   if (mail) app.use('/api', createAuthMailApi({ store, mail, verifiedToken }));
-  app.use('/api', createApi({ store, photos, framblywish, sampleFamily, requireUser, requireAdmin }));
+  app.use('/api', createApi({ store, photos, framblywish, assistant, sampleFamily, requireUser, requireAdmin }));
 
   // The example family's photos, for the public tour (/demo.html) and nothing
   // secret: they are made-up gifts, the same for everyone. The folder holds

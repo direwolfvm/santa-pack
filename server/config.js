@@ -22,6 +22,11 @@ const env = z.object({
   MAIL_FROM: z.string().min(1).optional(),
   MAILGUN_API_BASE_URL: z.url().default('https://api.mailgun.net'),
   MAILGUN_TEST_MODE: z.enum(['true', 'false']).default('false'),
+  // Optional: recording a round by chat (server/assistant/). Without the key
+  // the assistant is switched off and the recording forms work as before.
+  OPENAI_API_KEY: z.string().min(1).optional(),
+  OPENAI_MODEL: z.string().min(1).default('gpt-5.4-mini'),
+  OPENAI_BASE_URL: z.url().default('https://api.openai.com/v1'),
 });
 
 /**
@@ -54,6 +59,9 @@ export function loadConfig(vars) {
     },
     baseUrl: new URL(c.APP_BASE_URL).origin,
     allowedOrigins: [c.APP_BASE_URL, ...c.APP_ADDITIONAL_ORIGINS.split(',').filter(Boolean)],
+    openai: c.OPENAI_API_KEY
+      ? { apiKey: c.OPENAI_API_KEY, model: c.OPENAI_MODEL, baseUrl: c.OPENAI_BASE_URL.replace(/\/+$/, '') }
+      : null,
     mailgun:
       c.MAILGUN_API_KEY && c.MAILGUN_DOMAIN && c.MAIL_FROM
         ? {

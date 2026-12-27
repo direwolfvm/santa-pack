@@ -17,6 +17,8 @@ const shell = renderShell({
 
 /** @type {string} */
 let myUid;
+/** Whether recording by chat is switched on. */
+let assistantOn = false;
 
 /**
  * @param {string} label @param {() => Promise<unknown>} action
@@ -159,7 +161,20 @@ async function load() {
       familyRows.length
         ? table(['Family', 'Join code', 'Members', 'Rounds', 'Actions'], familyRows, 'Families')
         : emptyState('No families yet.'),
-      h('div', { class: 'panel' }, h('h3', null, 'New family'), createForm),
+      h(
+        'div',
+        { class: 'panel' },
+        h('h3', null, 'New family'),
+        createForm,
+        assistantOn
+          ? h(
+              'p',
+              null,
+              h('a', { href: '/assistant.html' }, 'Or start one by chat'),
+              h('span', { class: 'muted' }, ' · an AI assistant sets up the family and records the round as you talk'),
+            )
+          : null,
+      ),
       families.length && users.length
         ? h('div', { class: 'panel' }, h('h3', null, 'Add someone directly'), addForm)
         : null,
@@ -179,6 +194,7 @@ try {
     window.location.replace('/');
   } else {
     myUid = me.user.uid;
+    assistantOn = Boolean(me.assistant);
     await load();
   }
 } catch (error) {
